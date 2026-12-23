@@ -2,7 +2,7 @@
 // Core Domain Types — Workshop Work, Billing & Accounts Management System
 // ============================================================================
 
-export type UserRole = 'owner' | 'office_admin' | 'worker' | 'accounts';
+export type UserRole = 'admin' | 'worker';
 export type CustomerType = 'individual' | 'company';
 export type RecordStatus = 'active' | 'inactive';
 export type WorkBillingStatus = 'unbilled' | 'selected' | 'billed' | 'cancelled';
@@ -32,17 +32,6 @@ export interface UserProfile {
   createdAt: string;
 }
 
-export interface DeviceRecord {
-  id: string;
-  userId: string;
-  deviceName: string;
-  deviceCode: string;
-  platform: string;
-  isActive: boolean;
-  lastSeenAt: string;
-  createdAt: string;
-}
-
 export interface BusinessSettings {
   id: number;
   businessName: string;
@@ -68,8 +57,22 @@ export interface BusinessSettings {
   billFooterNote: string;
   receiptFooterNote: string;
   financialYearStartMonth: number;
+  workerPortalPasswordHash?: string;
+  workerPortalPasswordUpdatedAt?: string;
+  adminPortalPasswordHash?: string;
   migrationDate?: string;
   updatedAt: string;
+}
+
+export interface DeviceRecord {
+  id: string;
+  userId: string;
+  deviceName: string;
+  deviceCode: string;
+  platform: string;
+  isActive: boolean;
+  lastSeenAt: string;
+  createdAt: string;
 }
 
 export interface Customer {

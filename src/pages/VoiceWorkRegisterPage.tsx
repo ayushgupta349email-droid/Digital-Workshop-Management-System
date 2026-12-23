@@ -10,7 +10,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { db } from '../db/database';
-import { createCustomer, createWorkEntries, recordPayment, saveItem } from '../db/operations';
+import { createCustomer, createWorkEntries, recordPayment } from '../db/operations';
 import { useApp } from '../context/AppContext';
 import {
   parseNaturalPaymentSpeech,
@@ -19,7 +19,7 @@ import {
 } from '../lib/voiceParser';
 import { formatCurrency, formatDate, todayISO } from '../lib/utils';
 import { Badge, Card, Modal, PageHeader, WorkStatusBadge } from '../components/ui/Primitives';
-import type { Customer, PaymentMode, WorkEntry, WorkshopItem } from '../types';
+import type { Customer, PaymentMode, WorkEntry } from '../types';
 
 type SpeechRecInstance = {
   lang: string;
@@ -42,7 +42,6 @@ const LANGUAGES = [
 export function VoiceWorkRegisterPage() {
   const { currentUser, canAccessFinance, dataVersion, refreshData, toast } = useApp();
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [items, setItems] = useState<WorkshopItem[]>([]);
   const [recentEntries, setRecentEntries] = useState<WorkEntry[]>([]);
 
   const [mode, setMode] = useState<'natural' | 'guided' | 'manual' | 'payment'>('natural');
@@ -80,14 +79,11 @@ export function VoiceWorkRegisterPage() {
 
   useEffect(() => {
     (async () => {
-      const [c, allItems, w] = await Promise.all([
+      const [c, w] = await Promise.all([
         db.customers.where('status').equals('active').toArray(),
-        db.items.toArray(),
         db.workEntries.toArray(),
       ]);
       setCustomers(c.sort((a, b) => a.name.localeCompare(b.name)));
-      const activeItems = allItems.filter((x) => x.isActive);
-      setItems(activeItems.sort((a, b) => a.name.localeCompare(b.name)));
       const mine = canAccessFinance ? w : w.filter((x) => x.workerId === currentUser.id);
       setRecentEntries(mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 10));
     })();
@@ -111,7 +107,7 @@ export function VoiceWorkRegisterPage() {
       return;
     }
 
-    const res = parseNaturalWorkSpeech(text, customers, items);
+    const res = parseNaturalWorkSpeech(text, customers);
     if (res.customerId) {
       setSelectedCustomerId(res.customerId);
     } else if (res.customerName) {
@@ -184,7 +180,6 @@ export function VoiceWorkRegisterPage() {
       await createWorkEntries(
         valid.map((item) => ({
           customerId: selectedCustomerId,
-          itemId: item.itemId,
           itemName: item.itemName.trim(),
           quantity: Number(item.quantity),
           unit: item.unit || 'pcs',
@@ -223,23 +218,6 @@ export function VoiceWorkRegisterPage() {
     setQuickCusOpen(false);
     refreshData();
     toast(`Customer "${cus.name}" created!`, 'success');
-  };
-
-  const handleSaveNewItemQuick = async (idx: number) => {
-    const draft = draftItems[idx];
-    if (!draft.itemName.trim()) return;
-    const created = await saveItem(
-      {
-        name: draft.itemName.trim(),
-        category: 'Hydraulic',
-        defaultUnit: draft.unit || 'pcs',
-        defaultRate: draft.rate,
-      },
-      currentUser
-    );
-    setDraftItems((prev) => prev.map((it, i) => (i === idx ? { ...it, itemId: created.id } : it)));
-    refreshData();
-    toast(`Added "${created.name}" to Item Directory`, 'success');
   };
 
   const handleSaveVoicePayment = async (e: React.FormEvent) => {
@@ -581,32 +559,15 @@ export function VoiceWorkRegisterPage() {
                     className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 grid grid-cols-12 gap-2.5 items-end"
                   >
                     <div className="col-span-12 sm:col-span-4">
-                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Item / Service *</label>
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Work / Item Description (as spoken or written) *
+                      </label>
                       <input
-                        list="workshop-items-list"
                         value={row.itemName}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const matched = items.find((it) => it.name.toLowerCase() === val.toLowerCase());
-                          updateDraft(idx, {
-                            itemName: val,
-                            itemId: matched?.id,
-                            unit: matched?.defaultUnit ?? row.unit,
-                            rate: row.rate ?? matched?.defaultRate,
-                          });
-                        }}
-                        placeholder="e.g. Hydraulic Pipe"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                        onChange={(e) => updateDraft(idx, { itemName: e.target.value })}
+                        placeholder="Speak or type exact work done..."
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
                       />
-                      {!row.itemId && row.itemName.trim().length >= 3 && (
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveNewItemQuick(idx)}
-                          className="text-[10px] font-semibold text-sky-600 hover:underline mt-0.5"
-                        >
-                          + Save "{row.itemName}" to directory
-                        </button>
-                      )}
                     </div>
                     <div className="col-span-4 sm:col-span-2">
                       <label className="block text-[11px] font-medium text-slate-500 mb-1">Qty *</label>
@@ -669,11 +630,6 @@ export function VoiceWorkRegisterPage() {
                   </div>
                 ))}
               </div>
-              <datalist id="workshop-items-list">
-                {items.map((it) => (
-                  <option key={it.id} value={it.name} />
-                ))}
-              </datalist>
             </div>
 
             <div>

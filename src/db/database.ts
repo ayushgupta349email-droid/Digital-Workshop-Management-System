@@ -60,11 +60,11 @@ export const db = new WorkshopDatabase();
 
 export const DEFAULT_SETTINGS: BusinessSettings = {
   id: 1,
-  businessName: 'A.S. Enterprise',
+  businessName: 'Ayush Enterprise',
   tagline: 'Hydraulic Fittings, Pipes & Workshop Services',
   address: 'Industrial Area, Phase II, Workshop Shed No. 14',
   phone: '+91 98250 00000',
-  email: 'office@asenterprise.in',
+  email: 'office@ayushenterprise.in',
   currency: 'INR',
   defaultBillingCycle: 'weekly',
   weekStartDay: 1,

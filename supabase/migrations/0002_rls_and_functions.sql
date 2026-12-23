@@ -11,12 +11,12 @@ $$;
 
 create or replace function public.is_admin_or_owner()
 returns boolean language sql stable security definer as $$
-  select coalesce(public.current_user_role() in ('owner', 'office_admin'), false);
+  select coalesce(public.current_user_role() = 'admin', false);
 $$;
 
 create or replace function public.can_access_finance()
 returns boolean language sql stable security definer as $$
-  select coalesce(public.current_user_role() in ('owner', 'office_admin', 'accounts'), false);
+  select coalesce(public.current_user_role() = 'admin', false);
 $$;
 
 -- ---------- ATOMIC DOCUMENT NUMBERING ----------
@@ -69,23 +69,23 @@ end $$;
 create policy "profiles_select_self_or_admin" on public.profiles
   for select using (id = auth.uid() or public.can_access_finance());
 create policy "profiles_manage_owner" on public.profiles
-  for all using (public.current_user_role() = 'owner');
+  for all using (public.is_admin_or_owner());
 
 create policy "devices_select_self_or_admin" on public.devices
   for select using (user_id = auth.uid() or public.is_admin_or_owner());
 create policy "devices_manage_self_or_owner" on public.devices
-  for all using (user_id = auth.uid() or public.current_user_role() = 'owner');
+  for all using (user_id = auth.uid() or public.is_admin_or_owner());
 
 -- ---------- SETTINGS & SEQUENCES ----------
 create policy "settings_select_authenticated" on public.business_settings
   for select using (auth.uid() is not null);
 create policy "settings_update_owner" on public.business_settings
-  for update using (public.current_user_role() = 'owner');
+  for update using (public.is_admin_or_owner());
 
 create policy "sequences_select_authenticated" on public.document_sequences
   for select using (auth.uid() is not null);
 create policy "sequences_update_staff" on public.document_sequences
-  for update using (public.is_admin_or_owner() or public.current_user_role() = 'accounts');
+  for update using (public.is_admin_or_owner());
 
 -- ---------- CUSTOMERS ----------
 -- Workers can see active customer names for recording work (UI hides financial columns)
@@ -161,12 +161,12 @@ create policy "adjustments_insert_finance" on public.adjustments
   for insert with check (public.can_access_finance());
 
 create policy "audit_select_admin" on public.audit_logs
-  for select using (public.is_admin_or_owner() or public.current_user_role() = 'accounts');
+  for select using (public.is_admin_or_owner());
 create policy "audit_insert_authenticated" on public.audit_logs
   for insert with check (auth.uid() is not null);
 
 -- ---------- AUTO-CREATE PROFILE ON SUPABASE AUTH SIGNUP ----------
--- First user to sign up automatically becomes 'owner'; subsequent users default to 'worker'
+-- First user to sign up automatically becomes 'admin'; subsequent users default to 'worker'
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
@@ -175,7 +175,7 @@ declare
 begin
   select count(*) into v_user_count from public.profiles;
   if v_user_count = 0 then
-    v_role := 'owner';
+    v_role := 'admin';
   else
     v_role := 'worker';
   end if;

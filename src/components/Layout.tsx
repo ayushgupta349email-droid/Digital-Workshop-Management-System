@@ -9,16 +9,18 @@ import {
   FileSpreadsheet,
   History,
   LayoutDashboard,
+  LogOut,
   Menu,
   Mic,
+  Moon,
   RefreshCw,
   Settings,
   ShieldCheck,
+  Sun,
   Users,
   Wallet,
   Wifi,
   WifiOff,
-  Wrench,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -28,9 +30,7 @@ interface NavItem {
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  financeOnly?: boolean;
   adminOnly?: boolean;
-  badgeKey?: string;
 }
 
 const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
@@ -40,42 +40,50 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard },
       { to: '/voice', label: 'Voice Work Register', icon: Mic },
       { to: '/work', label: 'Work & Jobs', icon: ClipboardList },
-      { to: '/items', label: 'Item Directory', icon: Wrench },
     ],
   },
   {
-    title: 'Billing & Accounts',
+    title: 'Office & Billing',
     items: [
       { to: '/customers', label: 'Customers', icon: Users },
-      { to: '/challans', label: 'Work Challans', icon: FileCheck2, financeOnly: true },
-      { to: '/billing', label: 'Weekly Billing', icon: FileSpreadsheet, financeOnly: true },
-      { to: '/payments', label: 'Payments & Receipts', icon: Wallet, financeOnly: true },
-      { to: '/ledger', label: 'Ledger & Dues', icon: BookOpen, financeOnly: true },
+      { to: '/challans', label: 'Work Challans', icon: FileCheck2, adminOnly: true },
+      { to: '/billing', label: 'Weekly Billing', icon: FileSpreadsheet, adminOnly: true },
+      { to: '/payments', label: 'Payments & Receipts', icon: Wallet, adminOnly: true },
+      { to: '/ledger', label: 'Ledger & Dues', icon: BookOpen, adminOnly: true },
     ],
   },
   {
-    title: 'Insights & Admin',
+    title: 'Reports & Admin',
     items: [
-      { to: '/reports', label: 'Reports & Exports', icon: BarChart3, financeOnly: true },
-      { to: '/users', label: 'Workers & Devices', icon: ShieldCheck, adminOnly: true },
-      { to: '/audit', label: 'Audit & History', icon: History, financeOnly: true },
+      { to: '/reports', label: 'Reports & Exports', icon: BarChart3, adminOnly: true },
+      { to: '/users', label: 'Workers & Password', icon: ShieldCheck, adminOnly: true },
+      { to: '/audit', label: 'Audit & History', icon: History, adminOnly: true },
       { to: '/settings', label: 'Business Settings', icon: Settings, adminOnly: true },
     ],
   },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { settings, currentUser, users, setActiveUser, isOnline, supabaseConnected, pendingSyncCount, triggerSync, canAccessFinance, isAdminOrOwner } = useApp();
+  const {
+    settings,
+    currentUser,
+    users,
+    isAdmin,
+    theme,
+    toggleTheme,
+    lockPortal,
+    selectWorkerIdentity,
+    isOnline,
+    supabaseConnected,
+    pendingSyncCount,
+    triggerSync,
+  } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
 
-  const filterItem = (item: NavItem) => {
-    if (item.adminOnly && !isAdminOrOwner) return false;
-    if (item.financeOnly && !canAccessFinance) return false;
-    return true;
-  };
+  const activeWorkers = users.filter((u) => u.role === 'worker' && u.isActive);
 
-  const mobileTabs = canAccessFinance
+  const mobileTabs = isAdmin
     ? [
         { to: '/', label: 'Home', icon: LayoutDashboard },
         { to: '/voice', label: 'Voice', icon: Mic },
@@ -87,11 +95,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
         { to: '/', label: 'Home', icon: LayoutDashboard },
         { to: '/voice', label: 'Voice', icon: Mic },
         { to: '/work', label: 'My Work', icon: ClipboardList },
-        { to: '/items', label: 'Items', icon: Wrench },
+        { to: '/customers', label: 'Customers', icon: Users },
       ];
 
   const SidebarContent = (
-    <div className="flex flex-col h-full bg-slate-950 text-slate-100">
+    <div className="flex flex-col h-full bg-slate-950 text-slate-100 border-r border-slate-800/80">
       {/* Brand */}
       <div className="px-4 py-4 border-b border-slate-800/80 flex items-center gap-3">
         {settings.logoDataUrl ? (
@@ -103,7 +111,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
         <div className="min-w-0 flex-1">
           <p className="font-bold text-sm truncate text-white">{settings.businessName}</p>
-          <p className="text-[11px] text-slate-400 truncate">Workshop WMS</p>
+          <p className="text-[11px] text-amber-400 font-semibold truncate">
+            {isAdmin ? 'Office / Admin Portal' : 'Workshop Worker Portal'}
+          </p>
         </div>
         <button
           onClick={() => setMobileMenuOpen(false)}
@@ -117,7 +127,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {/* Nav Groups */}
       <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
         {NAV_GROUPS.map((group) => {
-          const items = group.items.filter(filterItem);
+          const items = group.items.filter((i) => !i.adminOnly || isAdmin);
           if (!items.length) return null;
           return (
             <div key={group.title}>
@@ -151,33 +161,50 @@ export function Layout({ children }: { children: React.ReactNode }) {
         })}
       </nav>
 
-      {/* Role Switcher & User Card */}
-      <div className="p-3 border-t border-slate-800/80 bg-slate-900/70">
-        <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-          Active Role View
-        </label>
-        <select
-          value={currentUser.id}
-          onChange={(e) => setActiveUser(e.target.value)}
-          className="w-full rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-100 px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-amber-500"
-        >
-          {users
-            .filter((u) => u.isActive)
-            .map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.fullName} — {u.role.replace('_', ' ')}
-              </option>
-            ))}
-        </select>
-        <p className="mt-1.5 text-[10px] text-slate-500 leading-tight">
-          {supabaseConnected ? 'Connected to Supabase Auth' : 'Local Preview Mode — switch roles to test permissions.'}
-        </p>
+      {/* Portal Footer */}
+      <div className="p-3 border-t border-slate-800/80 bg-slate-900/70 space-y-2.5">
+        {!isAdmin && activeWorkers.length > 1 && (
+          <div>
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Recording As Worker
+            </label>
+            <select
+              value={currentUser.id}
+              onChange={(e) => selectWorkerIdentity(e.target.value)}
+              className="w-full rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-100 px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-amber-500"
+            >
+              {activeWorkers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.fullName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 py-2 transition-colors"
+          >
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+            {theme === 'dark' ? 'Light' : 'Dark'}
+          </button>
+          <button
+            type="button"
+            onClick={lockPortal}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/80 border border-rose-800/80 text-xs font-semibold text-rose-200 py-2 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Switch Portal
+          </button>
+        </div>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 transition-colors">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 z-30">
         {SidebarContent}
@@ -194,29 +221,46 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {/* Main Content */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="no-print sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <header className="no-print sticky top-0 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-14 flex items-center justify-between gap-3 transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100"
+              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <span className="font-semibold text-sm text-slate-800 truncate lg:hidden">{settings.businessName}</span>
-            <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500">
-              <span className="font-semibold text-slate-800">{currentUser.fullName}</span>
+            <span className="font-semibold text-sm text-slate-800 dark:text-white truncate lg:hidden">
+              {settings.businessName}
+            </span>
+            <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-semibold text-slate-800 dark:text-slate-100">{currentUser.fullName}</span>
               <span>•</span>
-              <span className="capitalize">{currentUser.role.replace('_', ' ')}</span>
+              <span className="font-semibold text-amber-600 dark:text-amber-400">
+                {isAdmin ? 'Office / Admin Portal' : 'Workshop Worker Portal'}
+              </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Dark Mode Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="p-2 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label="Toggle dark mode"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+            </button>
+
             {/* Network Status */}
             <span
               className={cn(
                 'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium',
-                isOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                isOnline
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                  : 'bg-amber-50 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
               )}
             >
               {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
@@ -229,15 +273,25 @@ export function Layout({ children }: { children: React.ReactNode }) {
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors',
                 supabaseConnected
-                  ? 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
-                  : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                  ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-900/60'
+                  : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
               )}
-              title={supabaseConnected ? 'Click to sync pending changes with Supabase' : 'Running locally in IndexedDB — configure Supabase in Settings'}
+              title="Sync pending records with Supabase"
             >
               {supabaseConnected ? <RefreshCw className="w-3 h-3" /> : <CloudOff className="w-3 h-3" />}
               <span className="hidden sm:inline">
-                {supabaseConnected ? (pendingSyncCount ? `Sync (${pendingSyncCount})` : 'Cloud Synced') : 'Local Mode'}
+                {supabaseConnected ? (pendingSyncCount ? `Sync (${pendingSyncCount})` : 'Cloud Ready') : 'Local'}
               </span>
+            </button>
+
+            {/* Quick Lock / Switch Portal */}
+            <button
+              type="button"
+              onClick={lockPortal}
+              className="hidden sm:inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+              title="Switch between Admin & Worker Portal"
+            >
+              <LogOut className="w-3 h-3" /> Lock
             </button>
           </div>
         </header>
@@ -247,7 +301,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex justify-around px-1 py-1.5 shadow-[0_-2px_10px_rgba(0,0,0,0.04)]">
+      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex justify-around px-1 py-1.5 shadow-[0_-2px_10px_rgba(0,0,0,0.04)]">
         {mobileTabs.map((tab) => {
           const Icon = tab.icon;
           const active = tab.to === '/' ? location.pathname === '/' : location.pathname.startsWith(tab.to);
@@ -257,7 +311,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               to={tab.to}
               className={cn(
                 'flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold transition-colors',
-                active ? 'text-amber-600' : 'text-slate-500'
+                active ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'
               )}
             >
               <Icon className={cn('w-5 h-5', tab.to === '/voice' && active && 'text-red-500')} />

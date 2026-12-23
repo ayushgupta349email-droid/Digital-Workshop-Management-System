@@ -278,7 +278,7 @@ export function DashboardPage() {
                     />
                     <Tooltip
                       formatter={(val: number) => formatCurrency(val)}
-                      contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', fontSize: 12 }}
+                      contentStyle={{ borderRadius: 12, border: '1px solid #334155', backgroundColor: '#0f172a', color: '#f8fafc', fontSize: 12 }}
                     />
                     <Legend wrapperStyle={{ fontSize: 12 }} />
                     <Bar dataKey="billed" name="Billed" fill="#0f172a" radius={[6, 6, 0, 0]} />

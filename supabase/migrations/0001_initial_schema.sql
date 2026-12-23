@@ -7,7 +7,7 @@
 create extension if not exists "pgcrypto";
 
 -- ---------- ENUM TYPES ----------
-create type user_role as enum ('owner', 'office_admin', 'worker', 'accounts');
+create type user_role as enum ('admin', 'worker');
 create type customer_type as enum ('individual', 'company');
 create type record_status as enum ('active', 'inactive');
 create type work_billing_status as enum ('unbilled', 'selected', 'billed', 'cancelled');
@@ -52,12 +52,15 @@ create table public.devices (
 -- ---------- 2. BUSINESS SETTINGS & NUMBER SEQUENCES ----------
 create table public.business_settings (
   id integer primary key default 1 check (id = 1),
-  business_name text not null default 'A.S. Enterprise',
+  business_name text not null default 'Ayush Enterprise',
   tagline text default 'Hydraulic Fittings & Workshop Services',
   address text default '',
   phone text default '',
   email text default '',
   logo_url text,
+  worker_portal_password_hash text,
+  worker_portal_password_updated_at timestamptz,
+  admin_portal_password_hash text,
   currency text not null default 'INR',
   default_billing_cycle text not null default 'weekly' check (default_billing_cycle in ('daily', 'weekly', 'biweekly', 'monthly', 'custom')),
   week_start_day integer not null default 1 check (week_start_day between 0 and 6),

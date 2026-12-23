@@ -1,8 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { db, DEFAULT_SETTINGS } from '../db/database';
 import { initializeDatabase } from '../db/seed';
-import { refreshBillDerivedStatuses, syncPendingQueue } from '../db/operations';
+import { refreshBillDerivedStatuses, syncPendingQueue, updateBusinessSettings } from '../db/operations';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { hashPortalPassword, verifyPortalPassword } from '../lib/security';
 import type { BusinessSettings, UserProfile } from '../types';
 
 export interface ToastMessage {
@@ -10,6 +11,9 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info';
   text: string;
 }
+
+export type ThemeMode = 'light' | 'dark';
+export type PortalType = 'admin' | 'worker';
 
 interface AppContextValue {
   ready: boolean;
@@ -20,10 +24,17 @@ interface AppContextValue {
   supabaseConnected: boolean;
   pendingSyncCount: number;
   dataVersion: number;
+  theme: ThemeMode;
+  toggleTheme: () => void;
+  activePortal: PortalType | null;
+  unlockPortal: (portal: PortalType, password: string, workerId?: string) => Promise<{ ok: boolean; error?: string }>;
+  lockPortal: () => void;
+  selectWorkerIdentity: (workerId: string) => void;
+  updatePortalPassword: (target: PortalType, newPassword: string) => Promise<void>;
   refreshData: () => void;
-  setActiveUser: (userId: string) => void;
   triggerSync: () => Promise<void>;
   toast: (text: string, type?: ToastMessage['type']) => void;
+  isAdmin: boolean;
   canAccessFinance: boolean;
   isAdminOrOwner: boolean;
   isOwner: boolean;
@@ -31,10 +42,10 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-const FALLBACK_USER: UserProfile = {
-  id: 'u-owner',
-  fullName: 'Ayush Patel (Owner)',
-  role: 'owner',
+const FALLBACK_ADMIN: UserProfile = {
+  id: 'u-admin',
+  fullName: 'Ayush Gupta (Admin)',
+  role: 'admin',
   isActive: true,
   deviceLimit: 5,
   createdAt: new Date().toISOString(),
@@ -43,12 +54,37 @@ const FALLBACK_USER: UserProfile = {
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<BusinessSettings>(DEFAULT_SETTINGS);
-  const [users, setUsers] = useState<UserProfile[]>([FALLBACK_USER]);
-  const [currentUser, setCurrentUser] = useState<UserProfile>(FALLBACK_USER);
+  const [users, setUsers] = useState<UserProfile[]>([FALLBACK_ADMIN]);
+  const [currentUser, setCurrentUser] = useState<UserProfile>(FALLBACK_ADMIN);
+  const [activePortal, setActivePortal] = useState<PortalType | null>(() => {
+    const saved = sessionStorage.getItem('wms_active_portal');
+    return saved === 'admin' || saved === 'worker' ? saved : null;
+  });
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem('wms_theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
+    return 'light';
+  });
+
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [dataVersion, setDataVersion] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Apply dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') root.classList.add('dark');
+    else root.classList.remove('dark');
+    localStorage.setItem('wms_theme', theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   const toast = useCallback((text: string, type: ToastMessage['type'] = 'success') => {
     const id = Math.random().toString(36).slice(2);
@@ -67,9 +103,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (s) setSettings(s);
     if (uList.length) {
       setUsers(uList);
-      const savedId = localStorage.getItem('wms_active_user_id');
-      const matched = uList.find((u) => u.id === savedId && u.isActive) ?? uList.find((u) => u.role === 'owner') ?? uList[0];
-      if (matched) setCurrentUser(matched);
+      const savedPortal = sessionStorage.getItem('wms_active_portal') as PortalType | null;
+      const savedUserId = sessionStorage.getItem('wms_active_user_id');
+      if (savedPortal === 'worker') {
+        const w =
+          uList.find((u) => u.id === savedUserId && u.role === 'worker' && u.isActive) ??
+          uList.find((u) => u.role === 'worker' && u.isActive);
+        if (w) setCurrentUser(w);
+      } else {
+        const a = uList.find((u) => u.role === 'admin' && u.isActive) ?? uList[0];
+        if (a) setCurrentUser(a);
+      }
     }
     setPendingSyncCount(syncCount);
   }, []);
@@ -109,15 +153,79 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [toast]);
 
-  const setActiveUser = useCallback(
-    (userId: string) => {
-      const u = users.find((x) => x.id === userId);
-      if (!u) return;
-      localStorage.setItem('wms_active_user_id', u.id);
-      setCurrentUser(u);
-      toast(`Switched view to ${u.fullName} (${u.role.replace('_', ' ')})`, 'info');
+  const unlockPortal = useCallback(
+    async (portal: PortalType, password: string, workerId?: string): Promise<{ ok: boolean; error?: string }> => {
+      const latestSettings = (await db.settings.get(1)) ?? settings;
+      const targetHash =
+        portal === 'worker' ? latestSettings.workerPortalPasswordHash : latestSettings.adminPortalPasswordHash;
+
+      if (!password.trim()) {
+        return { ok: false, error: 'Please enter the password.' };
+      }
+      const valid = await verifyPortalPassword(password, targetHash);
+      if (!valid) {
+        return { ok: false, error: 'Incorrect password. Please try again.' };
+      }
+
+      const uList = await db.users.toArray();
+      if (portal === 'worker') {
+        const worker =
+          uList.find((u) => u.id === workerId && u.role === 'worker' && u.isActive) ??
+          uList.find((u) => u.role === 'worker' && u.isActive);
+        if (!worker) return { ok: false, error: 'No active worker profile found. Ask Admin to add one.' };
+        setCurrentUser(worker);
+        sessionStorage.setItem('wms_active_user_id', worker.id);
+      } else {
+        const admin = uList.find((u) => u.role === 'admin' && u.isActive) ?? FALLBACK_ADMIN;
+        setCurrentUser(admin);
+        sessionStorage.setItem('wms_active_user_id', admin.id);
+      }
+
+      sessionStorage.setItem('wms_active_portal', portal);
+      setActivePortal(portal);
+      toast(portal === 'admin' ? 'Welcome to Office / Admin Portal' : 'Welcome to Workshop Worker Portal', 'success');
+      return { ok: true };
+    },
+    [settings, toast]
+  );
+
+  const lockPortal = useCallback(() => {
+    sessionStorage.removeItem('wms_active_portal');
+    sessionStorage.removeItem('wms_active_user_id');
+    setActivePortal(null);
+  }, []);
+
+  const selectWorkerIdentity = useCallback(
+    (workerId: string) => {
+      const w = users.find((u) => u.id === workerId && u.role === 'worker' && u.isActive);
+      if (!w) return;
+      setCurrentUser(w);
+      sessionStorage.setItem('wms_active_user_id', w.id);
+      toast(`Recording as ${w.fullName}`, 'info');
     },
     [users, toast]
+  );
+
+  const updatePortalPassword = useCallback(
+    async (target: PortalType, newPassword: string) => {
+      if (newPassword.trim().length < 4) {
+        throw new Error('Password must be at least 4 characters long.');
+      }
+      const hash = await hashPortalPassword(newPassword);
+      const patch =
+        target === 'worker'
+          ? { workerPortalPasswordHash: hash, workerPortalPasswordUpdatedAt: new Date().toISOString() }
+          : { adminPortalPasswordHash: hash };
+      await updateBusinessSettings(patch, currentUser);
+      await loadMeta();
+      toast(
+        target === 'worker'
+          ? 'Worker Portal password updated!'
+          : 'Admin Portal password updated!',
+        'success'
+      );
+    },
+    [currentUser, loadMeta, toast]
   );
 
   const triggerSync = useCallback(async () => {
@@ -126,9 +234,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshData();
   }, [toast, refreshData]);
 
-  const isOwner = currentUser.role === 'owner';
-  const isAdminOrOwner = currentUser.role === 'owner' || currentUser.role === 'office_admin';
-  const canAccessFinance = isAdminOrOwner || currentUser.role === 'accounts';
+  const isAdmin = activePortal === 'admin' || currentUser.role === 'admin';
 
   return (
     <AppContext.Provider
@@ -141,13 +247,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         supabaseConnected: isSupabaseConfigured,
         pendingSyncCount,
         dataVersion,
+        theme,
+        toggleTheme,
+        activePortal,
+        unlockPortal,
+        lockPortal,
+        selectWorkerIdentity,
+        updatePortalPassword,
         refreshData,
-        setActiveUser,
         triggerSync,
         toast,
-        canAccessFinance,
-        isAdminOrOwner,
-        isOwner,
+        isAdmin,
+        canAccessFinance: isAdmin,
+        isAdminOrOwner: isAdmin,
+        isOwner: isAdmin,
       }}
     >
       {children}

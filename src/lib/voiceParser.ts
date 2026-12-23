@@ -1,8 +1,7 @@
-import type { Customer, PaymentMode, WorkshopItem } from '../types';
+import type { Customer, PaymentMode } from '../types';
 import { similarityScore, todayISO } from './utils';
 
 export interface ParsedWorkItemDraft {
-  itemId?: string;
   itemName: string;
   quantity: number;
   unit: string;
@@ -54,10 +53,7 @@ const UNIT_ALIASES: Array<[RegExp, string]> = [
 ];
 
 function normalizeNumbers(text: string): string {
-  let out = text;
-  // Remove commas in numbers like 3,000
-  out = out.replace(/(\d),(\d)/g, '$1$2');
-  // Convert spoken word numbers surrounded by spaces
+  let out = text.replace(/(\d),(\d)/g, '$1$2');
   Object.entries(WORD_NUMBERS).forEach(([word, num]) => {
     const regex = new RegExp(`(^|\\s)${word}(?=\\s|$)`, 'gi');
     out = out.replace(regex, `$1${num}`);
@@ -87,7 +83,6 @@ function findBestCustomer(
       return { customer: c, confidence: 1 };
     }
     const score = similarityScore(cname, lower);
-    // Also match first significant word of customer name
     const firstWord = cname.split(/\s+/)[0];
     const wordBonus = firstWord && firstWord.length >= 3 && lower.includes(firstWord) ? 0.65 : 0;
     const finalScore = Math.max(score, wordBonus);
@@ -99,68 +94,47 @@ function findBestCustomer(
   return { customer: bestScore >= 0.55 ? best : undefined, confidence: bestScore };
 }
 
-function findBestItem(segment: string, items: WorkshopItem[]): WorkshopItem | undefined {
-  const lower = segment.toLowerCase();
-  let best: WorkshopItem | undefined;
-  let bestScore = 0;
-
-  for (const item of items) {
-    if (!item.isActive) continue;
-    const candidates = [item.name, ...item.aliases].map((s) => s.toLowerCase());
-    for (const cand of candidates) {
-      if (!cand) continue;
-      if (lower.includes(cand)) {
-        const lenBonus = Math.min(0.15, cand.length / 100);
-        const s = 0.9 + lenBonus;
-        if (s > bestScore) {
-          bestScore = s;
-          best = item;
-        }
-      } else {
-        const s = similarityScore(cand, lower);
-        if (s > bestScore) {
-          bestScore = s;
-          best = item;
-        }
-      }
-    }
-  }
-  return bestScore >= 0.45 ? best : undefined;
+function capitalizeWords(str: string): string {
+  return str
+    .trim()
+    .split(/\s+/)
+    .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(' ');
 }
 
 /**
- * Parse natural spoken workshop work entry into structured customer + multiple items.
- * Example: "Rahul Traders ke liye 2 hydraulic pipe aur 3 hydraulic fitting 1500 rupaye"
+ * Free-form natural voice parser — NO item directory required!
+ * Records exact spoken/written item descriptions directly from speech.
+ * Example: "Rahul Traders ke liye 2 hydraulic pipe 1 inch aur 3 elbow fitting 1500 rupaye"
  */
 export function parseNaturalWorkSpeech(
   rawTranscript: string,
-  customers: Customer[],
-  items: WorkshopItem[]
+  customers: Customer[]
 ): ParsedWorkResult {
   const normalized = normalizeNumbers(rawTranscript.trim());
   const { customer, confidence } = findBestCustomer(normalized, customers);
 
-  // Try extracting customer name before "ke liye" / "for" / "ka" / "ki" if unmatched
   let customerName = customer?.name ?? '';
   if (!customerName) {
     const m = normalized.match(/^(.+?)\s+(?:ke liye|ki liye|for|ko|ka|ki|के लिए|को)\b/i);
-    if (m?.[1]) {
-      customerName = m[1].trim();
-    }
+    if (m?.[1]) customerName = capitalizeWords(m[1].trim());
   }
 
-  // Remove customer phrase prefix to focus on items
   let body = normalized;
   if (customer) {
     const esc = customer.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     body = body.replace(new RegExp(esc, 'i'), ' ');
+  } else if (customerName) {
+    const esc = customerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    body = body.replace(new RegExp(esc, 'i'), ' ');
   }
+
   body = body
-    .replace(/\b(ke liye|ki liye|for|kaam|record|entry|add|aaj|today|के लिए|का|की|आज)\b/gi, ' ')
+    .replace(/\b(ke liye|ki liye|for|record|entry|add|aaj|today|के लिए|का|की|आज)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Split into multiple item clauses by "aur", "and", ",", "+", "और", "अने"
+  // Split multi-item speech clauses by "aur", "and", ",", "+", "&", "और"
   const clauses = body
     .split(/\s*(?:\baur\b|\band\b|\bplus\b|,|\+|&|और|अने)\s*/i)
     .map((c) => c.trim())
@@ -169,9 +143,10 @@ export function parseNaturalWorkSpeech(
   const parsedItems: ParsedWorkItemDraft[] = [];
 
   for (const clause of clauses) {
-    // Check explicit rupee amount: "1500 rupaye", "rs 500", "₹1200", "500 rupees"
     let amount: number | undefined;
     let cleaned = clause;
+
+    // Extract explicit amount if spoken ("1500 rupaye", "₹500", "rs 800")
     const amtMatch = cleaned.match(
       /(?:₹|rs\.?|inr)\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*(?:rupaye|rupees?|rs\.?|रुपये|रुपए|₹)/i
     );
@@ -180,39 +155,34 @@ export function parseNaturalWorkSpeech(
       cleaned = cleaned.replace(amtMatch[0], ' ').trim();
     }
 
-    // Extract quantity (first remaining number)
+    // Extract quantity (first number at start or anywhere remaining)
     let quantity = 1;
-    const qtyMatch = cleaned.match(/\b(\d+(?:\.\d{1,2})?)\b/);
+    const qtyMatch = cleaned.match(/^\s*(\d+(?:\.\d{1,2})?)\b/) || cleaned.match(/\b(\d+(?:\.\d{1,2})?)\b/);
     if (qtyMatch) {
       quantity = Number(qtyMatch[1]) || 1;
       cleaned = cleaned.replace(qtyMatch[0], ' ').trim();
     }
 
-    const matchedItem = findBestItem(cleaned, items);
-    const unit = detectUnit(clause, matchedItem?.defaultUnit ?? 'pcs');
-    const cleanName = matchedItem?.name ?? cleaned.replace(/\b(pcs|pc|piece|pieces|job|set|mtr|meter|ft|feet|kg|ltr)\b/gi, '').trim();
+    const unit = detectUnit(clause, 'pcs');
+    // Remove only trailing standalone unit words so the spoken description remains natural & exact
+    const freeTextName = cleaned
+      .replace(/\b(pcs|pc|piece|pieces|nag|nos|job|jobs|set|sets|mtr|meter|meters|ft|feet|kg|ltr|नग|पीस)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
 
-    if (!cleanName && !matchedItem) continue;
+    if (!freeTextName) continue;
 
     const rate =
       amount !== undefined && quantity > 0
         ? Math.round((amount / quantity) * 100) / 100
-        : matchedItem?.defaultRate;
-
-    const finalAmount =
-      amount !== undefined
-        ? amount
-        : rate !== undefined
-        ? Math.round(rate * quantity * 100) / 100
         : undefined;
 
     parsedItems.push({
-      itemId: matchedItem?.id,
-      itemName: cleanName || 'Workshop Job',
+      itemName: capitalizeWords(freeTextName),
       quantity,
       unit,
       rate,
-      amount: finalAmount,
+      amount,
     });
   }
 
@@ -239,7 +209,7 @@ export function parseNaturalPaymentSpeech(
   let customerName = customer?.name ?? '';
   if (!customerName) {
     const m = normalized.match(/^(.+?)\s+(?:se|from|ne|द्वारा|से|ने)\b/i);
-    if (m?.[1]) customerName = m[1].trim();
+    if (m?.[1]) customerName = capitalizeWords(m[1].trim());
   }
 
   let amount: number | undefined;

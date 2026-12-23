@@ -5,7 +5,12 @@ import type { BillStatus, SyncState, WorkBillingStatus } from '../../types';
 
 export function Card({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className={cn('bg-white rounded-2xl border border-slate-200/80 shadow-xs', className)}>
+    <div
+      className={cn(
+        'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs transition-colors',
+        className
+      )}
+    >
       {children}
     </div>
   );
@@ -27,24 +32,24 @@ export function StatCard({
   onClick?: () => void;
 }) {
   const tones = {
-    slate: 'bg-slate-100 text-slate-700',
-    blue: 'bg-sky-50 text-sky-700',
-    emerald: 'bg-emerald-50 text-emerald-700',
-    amber: 'bg-amber-50 text-amber-700',
-    rose: 'bg-rose-50 text-rose-700',
+    slate: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
+    blue: 'bg-sky-50 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300',
+    emerald: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
+    amber: 'bg-amber-50 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300',
+    rose: 'bg-rose-50 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300',
   };
   return (
     <div
       onClick={onClick}
       className={cn(
-        'bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 sm:p-5 flex items-start justify-between gap-3 transition-all',
-        onClick && 'cursor-pointer hover:border-slate-300 hover:shadow-sm'
+        'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs p-4 sm:p-5 flex items-start justify-between gap-3 transition-all',
+        onClick && 'cursor-pointer hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-sm'
       )}
     >
       <div className="min-w-0">
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-        <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums truncate">{value}</p>
-        {sublabel && <p className="mt-1 text-xs text-slate-500">{sublabel}</p>}
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</p>
+        <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums truncate">{value}</p>
+        {sublabel && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{sublabel}</p>}
       </div>
       <div className={cn('p-2.5 rounded-xl shrink-0', tones[tone])}>
         <Icon className="w-5 h-5" />
@@ -63,12 +68,12 @@ export function Badge({
   className?: string;
 }) {
   const variants = {
-    slate: 'bg-slate-100 text-slate-700 ring-slate-200',
-    emerald: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-    amber: 'bg-amber-50 text-amber-800 ring-amber-200',
-    rose: 'bg-rose-50 text-rose-700 ring-rose-200',
-    sky: 'bg-sky-50 text-sky-700 ring-sky-200',
-    violet: 'bg-violet-50 text-violet-700 ring-violet-200',
+    slate: 'bg-slate-100 text-slate-700 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700',
+    emerald: 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800',
+    amber: 'bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-800',
+    rose: 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800',
+    sky: 'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-800',
+    violet: 'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:ring-violet-800',
   };
   return (
     <span
@@ -126,8 +131,8 @@ export function PageHeader({
   return (
     <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
       <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">{title}</h1>
-        {subtitle && <p className="text-sm text-slate-500 mt-0.5">{subtitle}</p>}
+        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">{title}</h1>
+        {subtitle && <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -157,21 +162,21 @@ export function Modal({
     '2xl': 'max-w-5xl',
   }[size];
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/55 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/65 backdrop-blur-[2px]">
       <div
         className={cn(
-          'w-full bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh]',
+          'w-full bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh]',
           maxW
         )}
       >
-        <div className="no-print flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200">
+        <div className="no-print flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">{title}</h2>
-            {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">{title}</h2>
+            {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             aria-label="Close"
           >
             <X className="w-5 h-5" />
@@ -196,11 +201,11 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
-      <div className="p-3 rounded-2xl bg-slate-100 text-slate-400 mb-3">
+      <div className="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 mb-3">
         <Icon className="w-7 h-7" />
       </div>
-      <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
-      <p className="text-xs text-slate-500 max-w-sm mt-1">{description}</p>
+      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{title}</h3>
+      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">{description}</p>
       {action && <div className="mt-4">{action}</div>}
     </div>
   );

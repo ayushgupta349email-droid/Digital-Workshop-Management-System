@@ -7,7 +7,7 @@
 create extension if not exists "pgcrypto";
 
 -- ---------- ENUM TYPES ----------
-create type user_role as enum ('owner', 'office_admin', 'worker', 'accounts');
+create type user_role as enum ('admin', 'worker');
 create type customer_type as enum ('individual', 'company');
 create type record_status as enum ('active', 'inactive');
 create type work_billing_status as enum ('unbilled', 'selected', 'billed', 'cancelled');
@@ -52,12 +52,15 @@ create table public.devices (
 -- ---------- 2. BUSINESS SETTINGS & NUMBER SEQUENCES ----------
 create table public.business_settings (
   id integer primary key default 1 check (id = 1),
-  business_name text not null default 'A.S. Enterprise',
+  business_name text not null default 'Ayush Enterprise',
   tagline text default 'Hydraulic Fittings & Workshop Services',
   address text default '',
   phone text default '',
   email text default '',
   logo_url text,
+  worker_portal_password_hash text,
+  worker_portal_password_updated_at timestamptz,
+  admin_portal_password_hash text,
   currency text not null default 'INR',
   default_billing_cycle text not null default 'weekly' check (default_billing_cycle in ('daily', 'weekly', 'biweekly', 'monthly', 'custom')),
   week_start_day integer not null default 1 check (week_start_day between 0 and 6),
@@ -376,12 +379,12 @@ $$;
 
 create or replace function public.is_admin_or_owner()
 returns boolean language sql stable security definer as $$
-  select coalesce(public.current_user_role() in ('owner', 'office_admin'), false);
+  select coalesce(public.current_user_role() = 'admin', false);
 $$;
 
 create or replace function public.can_access_finance()
 returns boolean language sql stable security definer as $$
-  select coalesce(public.current_user_role() in ('owner', 'office_admin', 'accounts'), false);
+  select coalesce(public.current_user_role() = 'admin', false);
 $$;
 
 -- ---------- ATOMIC DOCUMENT NUMBERING ----------
@@ -434,23 +437,23 @@ end $$;
 create policy "profiles_select_self_or_admin" on public.profiles
   for select using (id = auth.uid() or public.can_access_finance());
 create policy "profiles_manage_owner" on public.profiles
-  for all using (public.current_user_role() = 'owner');
+  for all using (public.is_admin_or_owner());
 
 create policy "devices_select_self_or_admin" on public.devices
   for select using (user_id = auth.uid() or public.is_admin_or_owner());
 create policy "devices_manage_self_or_owner" on public.devices
-  for all using (user_id = auth.uid() or public.current_user_role() = 'owner');
+  for all using (user_id = auth.uid() or public.is_admin_or_owner());
 
 -- ---------- SETTINGS & SEQUENCES ----------
 create policy "settings_select_authenticated" on public.business_settings
   for select using (auth.uid() is not null);
 create policy "settings_update_owner" on public.business_settings
-  for update using (public.current_user_role() = 'owner');
+  for update using (public.is_admin_or_owner());
 
 create policy "sequences_select_authenticated" on public.document_sequences
   for select using (auth.uid() is not null);
 create policy "sequences_update_staff" on public.document_sequences
-  for update using (public.is_admin_or_owner() or public.current_user_role() = 'accounts');
+  for update using (public.is_admin_or_owner());
 
 -- ---------- CUSTOMERS ----------
 -- Workers can see active customer names for recording work (UI hides financial columns)
@@ -526,12 +529,12 @@ create policy "adjustments_insert_finance" on public.adjustments
   for insert with check (public.can_access_finance());
 
 create policy "audit_select_admin" on public.audit_logs
-  for select using (public.is_admin_or_owner() or public.current_user_role() = 'accounts');
+  for select using (public.is_admin_or_owner());
 create policy "audit_insert_authenticated" on public.audit_logs
   for insert with check (auth.uid() is not null);
 
 -- ---------- AUTO-CREATE PROFILE ON SUPABASE AUTH SIGNUP ----------
--- First user to sign up automatically becomes 'owner'; subsequent users default to 'worker'
+-- First user to sign up automatically becomes 'admin'; subsequent users default to 'worker'
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
@@ -540,7 +543,7 @@ declare
 begin
   select count(*) into v_user_count from public.profiles;
   if v_user_count = 0 then
-    v_role := 'owner';
+    v_role := 'admin';
   else
     v_role := 'worker';
   end if;
@@ -563,23 +566,4 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
-
-
--- Optional Seed Data for Hydraulic Workshop Directory
--- Run ONLY after 0001_initial_schema.sql and 0002_rls_and_functions.sql
-
-insert into public.items (name, category, default_unit, default_rate, aliases) values
-  ('Hydraulic Pipe', 'Hydraulic', 'pcs', 1000, array['pipe', 'hydraulic hose pipe', 'hose pipe']),
-  ('Hydraulic Fitting', 'Hydraulic', 'pcs', 500, array['fitting', 'fittings', 'connector', 'nipple']),
-  ('Hydraulic Hose Assembly', 'Hydraulic', 'pcs', 1400, array['hose', 'hose assembly', 'high pressure hose']),
-  ('Pipe Repair', 'Repair', 'job', 500, array['repair', 'pipe repairing', 'leak repair', 'welding']),
-  ('Hose Crimping', 'Service', 'job', 250, array['crimping', 'crimp', 'pressing']),
-  ('Coupling', 'Hydraulic', 'pcs', 350, array['coupler', 'quick coupling', 'male female']),
-  ('O-Ring / Seal Kit', 'Spares', 'set', 180, array['seal', 'o ring', 'seal kit']),
-  ('Valve Repair', 'Repair', 'job', 800, array['valve', 'control valve repair']),
-  ('Cylinder Seal Replacement', 'Repair', 'job', 1600, array['cylinder', 'ram seal', 'piston seal']),
-  ('Banjo Bolt & Washer', 'Spares', 'set', 120, array['banjo', 'washer', 'bolt']),
-  ('Swivel Elbow', 'Hydraulic', 'pcs', 420, array['elbow', 'swivel', 'bend']),
-  ('Pressure Testing', 'Service', 'job', 300, array['testing', 'pressure check', 'hydro test'])
-on conflict do nothing;
 

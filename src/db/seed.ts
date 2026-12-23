@@ -1,4 +1,4 @@
-import { db, DEFAULT_SETTINGS } from './database';
+﻿import { db, DEFAULT_SETTINGS } from './database';
 import type {
   AuditLog,
   Bill,
@@ -10,34 +10,24 @@ import type {
   PaymentAllocation,
   UserProfile,
   WorkEntry,
-  WorkshopItem,
 } from '../types';
 import { addDaysISO, nowISO, todayISO } from '../lib/utils';
+import { DEFAULT_ADMIN_PASSWORD, DEFAULT_WORKER_PASSWORD, hashPortalPassword } from '../lib/security';
 
 export const DEMO_USERS: UserProfile[] = [
   {
-    id: 'u-owner',
-    fullName: 'Ayush Patel (Owner)',
+    id: 'u-admin',
+    fullName: 'Ayush Gupta (Admin)',
     phone: '9825000001',
-    email: 'owner@asenterprise.in',
-    role: 'owner',
+    email: 'office@ayushenterprise.in',
+    role: 'admin',
     isActive: true,
     deviceLimit: 5,
     createdAt: '2026-12-01T09:00:00Z',
   },
   {
-    id: 'u-office',
-    fullName: 'Priya Shah (Office)',
-    phone: '9825000002',
-    email: 'office@asenterprise.in',
-    role: 'office_admin',
-    isActive: true,
-    deviceLimit: 3,
-    createdAt: '2026-12-01T09:00:00Z',
-  },
-  {
     id: 'u-worker1',
-    fullName: 'Ramesh Kumar (Worker)',
+    fullName: 'Ramesh Kumar (Workshop Manager)',
     phone: '9825000003',
     role: 'worker',
     isActive: true,
@@ -53,38 +43,59 @@ export const DEMO_USERS: UserProfile[] = [
     deviceLimit: 2,
     createdAt: '2026-12-01T09:00:00Z',
   },
-  {
-    id: 'u-accounts',
-    fullName: 'Nitin Mehta (Accounts)',
-    phone: '9825000005',
-    email: 'accounts@asenterprise.in',
-    role: 'accounts',
-    isActive: true,
-    deviceLimit: 2,
-    createdAt: '2026-12-01T09:00:00Z',
-  },
-];
-
-export const DEFAULT_ITEMS: WorkshopItem[] = [
-  { id: 'it-1', name: 'Hydraulic Pipe', category: 'Hydraulic', defaultUnit: 'pcs', defaultRate: 1000, aliases: ['pipe', 'hydraulic hose pipe', 'hose pipe'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-2', name: 'Hydraulic Fitting', category: 'Hydraulic', defaultUnit: 'pcs', defaultRate: 500, aliases: ['fitting', 'fittings', 'connector', 'nipple'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-3', name: 'Hydraulic Hose Assembly', category: 'Hydraulic', defaultUnit: 'pcs', defaultRate: 1400, aliases: ['hose', 'hose assembly', 'high pressure hose'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-4', name: 'Pipe Repair', category: 'Repair', defaultUnit: 'job', defaultRate: 500, aliases: ['repair', 'pipe repairing', 'leak repair', 'welding'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-5', name: 'Hose Crimping', category: 'Service', defaultUnit: 'job', defaultRate: 250, aliases: ['crimping', 'crimp', 'pressing'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-6', name: 'Quick Coupling', category: 'Hydraulic', defaultUnit: 'pcs', defaultRate: 350, aliases: ['coupler', 'coupling', 'male female'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-7', name: 'O-Ring / Seal Kit', category: 'Spares', defaultUnit: 'set', defaultRate: 180, aliases: ['seal', 'o ring', 'seal kit'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-8', name: 'Valve Repair', category: 'Repair', defaultUnit: 'job', defaultRate: 800, aliases: ['valve', 'control valve repair'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-9', name: 'Cylinder Seal Replacement', category: 'Repair', defaultUnit: 'job', defaultRate: 1600, aliases: ['cylinder', 'ram seal', 'piston seal'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-10', name: 'Swivel Elbow', category: 'Hydraulic', defaultUnit: 'pcs', defaultRate: 420, aliases: ['elbow', 'swivel', 'bend'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-11', name: 'Banjo Bolt & Washer', category: 'Spares', defaultUnit: 'set', defaultRate: 120, aliases: ['banjo', 'washer', 'bolt'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
-  { id: 'it-12', name: 'Pressure Testing', category: 'Service', defaultUnit: 'job', defaultRate: 300, aliases: ['testing', 'pressure check', 'hydro test'], isActive: true, syncState: 'local', createdAt: nowISO(), updatedAt: nowISO() },
 ];
 
 export async function initializeDatabase(loadDemoData = true): Promise<void> {
   const existingSettings = await db.settings.get(1);
-  if (existingSettings) return;
+  if (existingSettings) {
+    // Seamless upgrade for existing local browser DBs from earlier version
+    const updates: Partial<typeof existingSettings> = {};
+    if (existingSettings.businessName === 'A.S. Enterprise') {
+      updates.businessName = 'Ayush Enterprise';
+    }
+    if (existingSettings.email === 'office@asenterprise.in') {
+      updates.email = 'office@ayushenterprise.in';
+    }
+    if (!existingSettings.workerPortalPasswordHash) {
+      updates.workerPortalPasswordHash = await hashPortalPassword(DEFAULT_WORKER_PASSWORD);
+      updates.workerPortalPasswordUpdatedAt = nowISO();
+    }
+    if (!existingSettings.adminPortalPasswordHash) {
+      updates.adminPortalPasswordHash = await hashPortalPassword(DEFAULT_ADMIN_PASSWORD);
+    }
+    if (Object.keys(updates).length > 0) {
+      await db.settings.put({ ...existingSettings, ...updates, updatedAt: nowISO() });
+    }
+    // Migrate legacy roles ('owner' / 'office_admin' / 'accounts') into the 2-portal model
+    const allUsers = await db.users.toArray();
+    const migratedUsers = allUsers.map((u) => {
+      const rawRole = u.role as string;
+      if (rawRole === 'owner' || rawRole === 'office_admin') {
+        return { ...u, role: 'admin' as const };
+      }
+      if (rawRole === 'accounts') {
+        return { ...u, role: 'admin' as const, isActive: false };
+      }
+      return u;
+    });
+    if (migratedUsers.length) {
+      await db.users.bulkPut(migratedUsers);
+    }
+    return;
+  }
 
-  await db.settings.put({ ...DEFAULT_SETTINGS, updatedAt: nowISO() });
+  const [workerHash, adminHash] = await Promise.all([
+    hashPortalPassword(DEFAULT_WORKER_PASSWORD),
+    hashPortalPassword(DEFAULT_ADMIN_PASSWORD),
+  ]);
+
+  await db.settings.put({
+    ...DEFAULT_SETTINGS,
+    workerPortalPasswordHash: workerHash,
+    workerPortalPasswordUpdatedAt: nowISO(),
+    adminPortalPasswordHash: adminHash,
+    updatedAt: nowISO(),
+  });
   await db.users.bulkPut(DEMO_USERS);
 
   const devices: DeviceRecord[] = [
@@ -110,7 +121,7 @@ export async function initializeDatabase(loadDemoData = true): Promise<void> {
     },
     {
       id: 'dev-3',
-      userId: 'u-owner',
+      userId: 'u-admin',
       deviceName: 'Office Desktop PC',
       deviceCode: 'WEB-OFF01',
       platform: 'Windows Chrome',
@@ -120,7 +131,6 @@ export async function initializeDatabase(loadDemoData = true): Promise<void> {
     },
   ];
   await db.devices.bulkPut(devices);
-  await db.items.bulkPut(DEFAULT_ITEMS);
 
   if (!loadDemoData) {
     await db.sequences.bulkPut([
@@ -138,7 +148,7 @@ export async function initializeDatabase(loadDemoData = true): Promise<void> {
 }
 
 /**
- * Seeds realistic data matching the exact Rahul Traders Week 1 → Week 2 continuity example
+ * Seeds realistic data matching the exact Rahul Traders Week 1 â†’ Week 2 continuity example
  * plus Sharma Enterprise, ABC Enterprise, and Patel Earthmovers.
  */
 export async function seedRealisticDemoData(): Promise<void> {
@@ -160,7 +170,7 @@ export async function seedRealisticDemoData(): Promise<void> {
       status: 'active',
       notes: 'Regular weekly billing every Sunday/Monday. Usually pays in instalments.',
       syncState: 'local',
-      createdBy: 'u-owner',
+      createdBy: 'u-admin',
       createdAt: d(35) + 'T09:00:00Z',
       updatedAt: nowISO(),
     },
@@ -176,9 +186,9 @@ export async function seedRealisticDemoData(): Promise<void> {
       openingBalanceDate: d(45),
       billingCycle: 'weekly',
       status: 'active',
-      notes: 'Old physical diary balance ₹12,000 carried forward.',
+      notes: 'Old physical diary balance â‚¹12,000 carried forward.',
       syncState: 'local',
-      createdBy: 'u-owner',
+      createdBy: 'u-admin',
       createdAt: d(45) + 'T09:00:00Z',
       updatedAt: nowISO(),
     },
@@ -196,7 +206,7 @@ export async function seedRealisticDemoData(): Promise<void> {
       status: 'active',
       notes: 'Prefers UPI payment after bill WhatsApp PDF.',
       syncState: 'local',
-      createdBy: 'u-owner',
+      createdBy: 'u-admin',
       createdAt: d(40) + 'T09:00:00Z',
       updatedAt: nowISO(),
     },
@@ -214,23 +224,23 @@ export async function seedRealisticDemoData(): Promise<void> {
       status: 'active',
       notes: 'Heavy excavator hydraulic hoses.',
       syncState: 'local',
-      createdBy: 'u-owner',
+      createdBy: 'u-admin',
       createdAt: d(65) + 'T09:00:00Z',
       updatedAt: nowISO(),
     },
   ];
 
   // Rahul Traders:
-  // Week 1 (billed WB-00001): 2 Hydraulic Pipe (₹2,000) + 3 Hydraulic Fitting (₹1,500) + 1 Pipe Repair (₹500) + 1 Hydraulic Pipe (₹2,000? Let's make exact ₹6,000!)
-  //   -> 2 Hydraulic Pipe @ 1500 = 3000, 3 Hydraulic Fitting @ 500 = 1500, 1 Pipe Repair @ 1500? Even cleaner: 3 Hydraulic Pipe @ 1000 = 3000, 4 Hydraulic Fitting @ 500 = 2000, 2 Pipe Repair @ 500 = 1000 => ₹6,000!
-  //   -> Paid ₹3,000 (₹2,000 Cash + ₹1,000 UPI) => Carried forward ₹3,000!
-  // Week 2 (billed WB-00002): 2 Hydraulic Hose Assembly @ 1400 = 2800 + 2 Swivel Elbow @ 420 = 840 + 4 Hose Crimping @ 340 = 1360 => ₹5,000!
-  //   -> Total Payable shown on Bill 2 = Prev ₹3,000 + New ₹5,000 = ₹8,000
-  //   -> Paid ₹2,000 => Remaining Due = ₹6,000!
+  // Week 1 (billed WB-00001): 2 Hydraulic Pipe (â‚¹2,000) + 3 Hydraulic Fitting (â‚¹1,500) + 1 Pipe Repair (â‚¹500) + 1 Hydraulic Pipe (â‚¹2,000? Let's make exact â‚¹6,000!)
+  //   -> 2 Hydraulic Pipe @ 1500 = 3000, 3 Hydraulic Fitting @ 500 = 1500, 1 Pipe Repair @ 1500? Even cleaner: 3 Hydraulic Pipe @ 1000 = 3000, 4 Hydraulic Fitting @ 500 = 2000, 2 Pipe Repair @ 500 = 1000 => â‚¹6,000!
+  //   -> Paid â‚¹3,000 (â‚¹2,000 Cash + â‚¹1,000 UPI) => Carried forward â‚¹3,000!
+  // Week 2 (billed WB-00002): 2 Hydraulic Hose Assembly @ 1400 = 2800 + 2 Swivel Elbow @ 420 = 840 + 4 Hose Crimping @ 340 = 1360 => â‚¹5,000!
+  //   -> Total Payable shown on Bill 2 = Prev â‚¹3,000 + New â‚¹5,000 = â‚¹8,000
+  //   -> Paid â‚¹2,000 => Remaining Due = â‚¹6,000!
   // Plus unbilled work this week for Rahul Traders & Sharma Enterprise so unbilled reminders & Weekly Billing shine!
 
   const workEntries: WorkEntry[] = [
-    // Rahul Week 1 (Billed on WB-00001 = ₹6,000)
+    // Rahul Week 1 (Billed on WB-00001 = â‚¹6,000)
     {
       id: 'wk-1', workCode: 'WK-00001', customerId: 'cus-rahul', customerName: 'Rahul Traders',
       itemId: 'it-1', itemName: 'Hydraulic Pipe', quantity: 3, unit: 'pcs', rate: 1000, amount: 3000,
@@ -256,7 +266,7 @@ export async function seedRealisticDemoData(): Promise<void> {
       billId: 'bill-1', billNumber: 'WB-00001', challanId: 'ch-1', challanNumber: 'WC-00001',
       syncState: 'local', idempotencyKey: 'seed-wk-3', createdAt: d(15) + 'T16:00:00Z', updatedAt: d(14) + 'T18:00:00Z',
     },
-    // Rahul Week 2 (Billed on WB-00002 = ₹5,000)
+    // Rahul Week 2 (Billed on WB-00002 = â‚¹5,000)
     {
       id: 'wk-4', workCode: 'WK-00004', customerId: 'cus-rahul', customerName: 'Rahul Traders',
       itemId: 'it-3', itemName: 'Hydraulic Hose Assembly', quantity: 2, unit: 'pcs', rate: 1400, amount: 2800,
@@ -282,7 +292,7 @@ export async function seedRealisticDemoData(): Promise<void> {
       billId: 'bill-2', billNumber: 'WB-00002', syncState: 'local', idempotencyKey: 'seed-wk-6',
       createdAt: d(8) + 'T15:40:00Z', updatedAt: d(7) + 'T18:00:00Z',
     },
-    // ABC Enterprise (Fully paid bill WB-00003 = ₹4,500)
+    // ABC Enterprise (Fully paid bill WB-00003 = â‚¹4,500)
     {
       id: 'wk-7', workCode: 'WK-00007', customerId: 'cus-abc', customerName: 'ABC Enterprise',
       itemId: 'it-9', itemName: 'Cylinder Seal Replacement', quantity: 2, unit: 'job', rate: 1600, amount: 3200,
@@ -368,8 +378,8 @@ export async function seedRealisticDemoData(): Promise<void> {
       billId: 'bill-1',
       billNumber: 'WB-00001',
       syncState: 'local',
-      createdBy: 'u-office',
-      createdByName: 'Priya Shah (Office)',
+      createdBy: 'u-admin',
+      createdByName: 'Ayush Gupta (Admin)',
       createdAt: d(14) + 'T17:00:00Z',
       updatedAt: d(14) + 'T18:00:00Z',
     },
@@ -403,11 +413,11 @@ export async function seedRealisticDemoData(): Promise<void> {
       status: 'overdue',
       notes: 'Week 1 hydraulic jobs',
       issuedAt: d(14) + 'T18:00:00Z',
-      issuedBy: 'u-office',
+      issuedBy: 'u-admin',
       syncState: 'local',
       idempotencyKey: 'seed-bill-1',
-      createdBy: 'u-office',
-      createdByName: 'Priya Shah (Office)',
+      createdBy: 'u-admin',
+      createdByName: 'Ayush Gupta (Admin)',
       createdAt: d(14) + 'T18:00:00Z',
       updatedAt: d(12) + 'T10:00:00Z',
     },
@@ -436,13 +446,13 @@ export async function seedRealisticDemoData(): Promise<void> {
       paidAmount: 2000,
       balanceDue: 3000,
       status: 'partially_paid',
-      notes: 'Week 2 hydraulic jobs (Prev ₹3,000 carried forward)',
+      notes: 'Week 2 hydraulic jobs (Prev â‚¹3,000 carried forward)',
       issuedAt: d(7) + 'T18:00:00Z',
-      issuedBy: 'u-office',
+      issuedBy: 'u-admin',
       syncState: 'local',
       idempotencyKey: 'seed-bill-2',
-      createdBy: 'u-office',
-      createdByName: 'Priya Shah (Office)',
+      createdBy: 'u-admin',
+      createdByName: 'Ayush Gupta (Admin)',
       createdAt: d(7) + 'T18:00:00Z',
       updatedAt: d(4) + 'T12:00:00Z',
     },
@@ -472,11 +482,11 @@ export async function seedRealisticDemoData(): Promise<void> {
       balanceDue: 0,
       status: 'paid',
       issuedAt: d(10) + 'T17:00:00Z',
-      issuedBy: 'u-owner',
+      issuedBy: 'u-admin',
       syncState: 'local',
       idempotencyKey: 'seed-bill-3',
-      createdBy: 'u-owner',
-      createdByName: 'Ayush Patel (Owner)',
+      createdBy: 'u-admin',
+      createdByName: 'Ayush Gupta (Admin)',
       createdAt: d(10) + 'T17:00:00Z',
       updatedAt: d(8) + 'T15:00:00Z',
     },
@@ -487,28 +497,28 @@ export async function seedRealisticDemoData(): Promise<void> {
       id: 'pay-1', receiptNumber: 'RC-00001', customerId: 'cus-rahul', customerName: 'Rahul Traders',
       amount: 2000, unallocatedAmount: 0, paymentDate: d(13), paymentMode: 'cash', allocationMode: 'specific',
       notes: 'First instalment against WB-00001', recordedVia: 'manual', status: 'active',
-      syncState: 'local', idempotencyKey: 'seed-pay-1', recordedBy: 'u-owner', recordedByName: 'Ayush Patel (Owner)',
+      syncState: 'local', idempotencyKey: 'seed-pay-1', recordedBy: 'u-admin', recordedByName: 'Ayush Gupta (Admin)',
       createdAt: d(13) + 'T11:00:00Z', updatedAt: d(13) + 'T11:00:00Z',
     },
     {
       id: 'pay-2', receiptNumber: 'RC-00002', customerId: 'cus-rahul', customerName: 'Rahul Traders',
       amount: 1000, unallocatedAmount: 0, paymentDate: d(12), paymentMode: 'upi', allocationMode: 'specific',
       referenceNumber: 'UPI-634829104', notes: 'Second instalment against WB-00001', recordedVia: 'voice', status: 'active',
-      syncState: 'local', idempotencyKey: 'seed-pay-2', recordedBy: 'u-owner', recordedByName: 'Ayush Patel (Owner)',
+      syncState: 'local', idempotencyKey: 'seed-pay-2', recordedBy: 'u-admin', recordedByName: 'Ayush Gupta (Admin)',
       createdAt: d(12) + 'T10:00:00Z', updatedAt: d(12) + 'T10:00:00Z',
     },
     {
       id: 'pay-3', receiptNumber: 'RC-00003', customerId: 'cus-abc', customerName: 'ABC Enterprise',
       amount: 4500, unallocatedAmount: 0, paymentDate: d(8), paymentMode: 'upi', allocationMode: 'specific',
       referenceNumber: 'UPI-889201445', notes: 'Full settlement WB-00003', recordedVia: 'manual', status: 'active',
-      syncState: 'local', idempotencyKey: 'seed-pay-3', recordedBy: 'u-accounts', recordedByName: 'Nitin Mehta (Accounts)',
+      syncState: 'local', idempotencyKey: 'seed-pay-3', recordedBy: 'u-admin', recordedByName: 'Ayush Gupta (Admin)',
       createdAt: d(8) + 'T15:00:00Z', updatedAt: d(8) + 'T15:00:00Z',
     },
     {
       id: 'pay-4', receiptNumber: 'RC-00004', customerId: 'cus-rahul', customerName: 'Rahul Traders',
       amount: 2000, unallocatedAmount: 0, paymentDate: d(4), paymentMode: 'cash', allocationMode: 'specific',
       notes: 'Week 2 partial payment against WB-00002', recordedVia: 'voice', status: 'active',
-      syncState: 'local', idempotencyKey: 'seed-pay-4', recordedBy: 'u-owner', recordedByName: 'Ayush Patel (Owner)',
+      syncState: 'local', idempotencyKey: 'seed-pay-4', recordedBy: 'u-admin', recordedByName: 'Ayush Gupta (Admin)',
       createdAt: d(4) + 'T12:00:00Z', updatedAt: d(4) + 'T12:00:00Z',
     },
   ];
@@ -521,64 +531,64 @@ export async function seedRealisticDemoData(): Promise<void> {
   ];
 
   // Exact ledger reconciliation:
-  // Rahul Traders: +6000 (WB-00001) - 2000 (RC-00001) - 1000 (RC-00002) + 5000 (WB-00002) - 2000 (RC-00004) = ₹6,000!
-  // Sharma Enterprise: +12000 (opening balance) = ₹12,000!
-  // ABC Enterprise: +4500 - 4500 = ₹0!
-  // Patel Earthmovers: +5500 (opening balance) = ₹5,500!
+  // Rahul Traders: +6000 (WB-00001) - 2000 (RC-00001) - 1000 (RC-00002) + 5000 (WB-00002) - 2000 (RC-00004) = â‚¹6,000!
+  // Sharma Enterprise: +12000 (opening balance) = â‚¹12,000!
+  // ABC Enterprise: +4500 - 4500 = â‚¹0!
+  // Patel Earthmovers: +5500 (opening balance) = â‚¹5,500!
   const ledgerEntries: LedgerEntry[] = [
     {
       id: 'lg-1', customerId: 'cus-sharma', entryDate: d(45), entryType: 'opening_balance',
       referenceType: 'customer', referenceId: 'cus-sharma', referenceNumber: 'CUS-0002',
       particulars: 'Opening balance from physical diary', debit: 12000, credit: 0,
-      createdBy: 'u-owner', createdByName: 'Ayush Patel (Owner)', createdAt: d(45) + 'T09:00:00Z',
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(45) + 'T09:00:00Z',
     },
     {
       id: 'lg-2', customerId: 'cus-patel', entryDate: d(65), entryType: 'opening_balance',
       referenceType: 'customer', referenceId: 'cus-patel', referenceNumber: 'CUS-0004',
       particulars: 'Opening balance from physical diary', debit: 5500, credit: 0,
-      createdBy: 'u-owner', createdByName: 'Ayush Patel (Owner)', createdAt: d(65) + 'T09:00:00Z',
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(65) + 'T09:00:00Z',
     },
     {
       id: 'lg-3', customerId: 'cus-rahul', entryDate: d(14), entryType: 'bill',
       referenceType: 'bill', referenceId: 'bill-1', referenceNumber: 'WB-00001',
       particulars: 'Weekly Bill WB-00001 (Week 1)', debit: 6000, credit: 0,
-      createdBy: 'u-office', createdByName: 'Priya Shah (Office)', createdAt: d(14) + 'T18:00:00Z',
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(14) + 'T18:00:00Z',
     },
     {
       id: 'lg-4', customerId: 'cus-rahul', entryDate: d(13), entryType: 'payment',
       referenceType: 'payment', referenceId: 'pay-1', referenceNumber: 'RC-00001',
-      particulars: 'Payment received — Cash (WB-00001)', debit: 0, credit: 2000,
-      createdBy: 'u-owner', createdByName: 'Ayush Patel (Owner)', createdAt: d(13) + 'T11:00:00Z',
+      particulars: 'Payment received â€” Cash (WB-00001)', debit: 0, credit: 2000,
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(13) + 'T11:00:00Z',
     },
     {
       id: 'lg-5', customerId: 'cus-rahul', entryDate: d(12), entryType: 'payment',
       referenceType: 'payment', referenceId: 'pay-2', referenceNumber: 'RC-00002',
-      particulars: 'Payment received — UPI (WB-00001)', debit: 0, credit: 1000,
-      createdBy: 'u-owner', createdByName: 'Ayush Patel (Owner)', createdAt: d(12) + 'T10:00:00Z',
+      particulars: 'Payment received â€” UPI (WB-00001)', debit: 0, credit: 1000,
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(12) + 'T10:00:00Z',
     },
     {
       id: 'lg-6', customerId: 'cus-abc', entryDate: d(10), entryType: 'bill',
       referenceType: 'bill', referenceId: 'bill-3', referenceNumber: 'WB-00003',
       particulars: 'Weekly Bill WB-00003', debit: 4500, credit: 0,
-      createdBy: 'u-owner', createdByName: 'Ayush Patel (Owner)', createdAt: d(10) + 'T17:00:00Z',
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(10) + 'T17:00:00Z',
     },
     {
       id: 'lg-7', customerId: 'cus-abc', entryDate: d(8), entryType: 'payment',
       referenceType: 'payment', referenceId: 'pay-3', referenceNumber: 'RC-00003',
-      particulars: 'Payment received — UPI (WB-00003)', debit: 0, credit: 4500,
-      createdBy: 'u-accounts', createdByName: 'Nitin Mehta (Accounts)', createdAt: d(8) + 'T15:00:00Z',
+      particulars: 'Payment received â€” UPI (WB-00003)', debit: 0, credit: 4500,
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(8) + 'T15:00:00Z',
     },
     {
       id: 'lg-8', customerId: 'cus-rahul', entryDate: d(7), entryType: 'bill',
       referenceType: 'bill', referenceId: 'bill-2', referenceNumber: 'WB-00002',
       particulars: 'Weekly Bill WB-00002 (Week 2)', debit: 5000, credit: 0,
-      createdBy: 'u-office', createdByName: 'Priya Shah (Office)', createdAt: d(7) + 'T18:00:00Z',
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(7) + 'T18:00:00Z',
     },
     {
       id: 'lg-9', customerId: 'cus-rahul', entryDate: d(4), entryType: 'payment',
       referenceType: 'payment', referenceId: 'pay-4', referenceNumber: 'RC-00004',
-      particulars: 'Payment received — Cash (WB-00002)', debit: 0, credit: 2000,
-      createdBy: 'u-owner', createdByName: 'Ayush Patel (Owner)', createdAt: d(4) + 'T12:00:00Z',
+      particulars: 'Payment received â€” Cash (WB-00002)', debit: 0, credit: 2000,
+      createdBy: 'u-admin', createdByName: 'Ayush Gupta (Admin)', createdAt: d(4) + 'T12:00:00Z',
     },
   ];
 
@@ -586,32 +596,32 @@ export async function seedRealisticDemoData(): Promise<void> {
     {
       id: 'aud-1', entityType: 'customer', entityId: 'cus-sharma', entityLabel: 'Sharma Enterprise',
       action: 'migrate', reason: 'Historical opening balance imported from diary',
-      newValues: { openingBalance: 12000 }, performedBy: 'u-owner', performedByName: 'Ayush Patel (Owner)',
+      newValues: { openingBalance: 12000 }, performedBy: 'u-admin', performedByName: 'Ayush Gupta (Admin)',
       createdAt: d(45) + 'T09:05:00Z',
     },
     {
       id: 'aud-2', entityType: 'bill', entityId: 'bill-1', entityLabel: 'WB-00001',
       action: 'issue', reason: 'Week 1 bill issued to Rahul Traders',
       newValues: { netAmount: 6000, previousBalance: 0, totalPayable: 6000 },
-      performedBy: 'u-office', performedByName: 'Priya Shah (Office)', createdAt: d(14) + 'T18:00:00Z',
+      performedBy: 'u-admin', performedByName: 'Ayush Gupta (Admin)', createdAt: d(14) + 'T18:00:00Z',
     },
     {
       id: 'aud-3', entityType: 'payment', entityId: 'pay-1', entityLabel: 'RC-00001',
       action: 'create', reason: 'Cash instalment received',
       newValues: { amount: 2000, mode: 'cash', bill: 'WB-00001' },
-      performedBy: 'u-owner', performedByName: 'Ayush Patel (Owner)', createdAt: d(13) + 'T11:00:00Z',
+      performedBy: 'u-admin', performedByName: 'Ayush Gupta (Admin)', createdAt: d(13) + 'T11:00:00Z',
     },
     {
       id: 'aud-4', entityType: 'bill', entityId: 'bill-2', entityLabel: 'WB-00002',
-      action: 'issue', reason: 'Week 2 bill issued (carried forward ₹3,000)',
+      action: 'issue', reason: 'Week 2 bill issued (carried forward â‚¹3,000)',
       newValues: { netAmount: 5000, previousBalance: 3000, totalPayable: 8000 },
-      performedBy: 'u-office', performedByName: 'Priya Shah (Office)', createdAt: d(7) + 'T18:00:00Z',
+      performedBy: 'u-admin', performedByName: 'Ayush Gupta (Admin)', createdAt: d(7) + 'T18:00:00Z',
     },
     {
       id: 'aud-5', entityType: 'payment', entityId: 'pay-4', entityLabel: 'RC-00004',
       action: 'create', reason: 'Partial payment via voice record',
       newValues: { amount: 2000, mode: 'cash', bill: 'WB-00002' },
-      performedBy: 'u-owner', performedByName: 'Ayush Patel (Owner)', createdAt: d(4) + 'T12:00:00Z',
+      performedBy: 'u-admin', performedByName: 'Ayush Gupta (Admin)', createdAt: d(4) + 'T12:00:00Z',
     },
   ];
 

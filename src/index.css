@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -6,14 +7,73 @@
     color-scheme: light;
   }
 
+  .dark {
+    color-scheme: dark;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-900;
+    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200;
   }
 
   /* Tabular numbers for crisp accounting alignment */
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Seamless Dark Mode polish across all tables, inputs, and cards (never affects printed docs) */
+.dark main input:not([type='checkbox']):not([type='radio']):not([type='file']),
+.dark main select,
+.dark main textarea {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+.dark main input::placeholder,
+.dark main textarea::placeholder {
+  color: #64748b;
+}
+.dark main table thead {
+  background-color: rgba(30, 41, 59, 0.75) !important;
+  color: #94a3b8 !important;
+}
+.dark main tbody tr:hover {
+  background-color: rgba(30, 41, 59, 0.5) !important;
+}
+.dark main .divide-slate-100 > :not(:first-child) {
+  border-color: #1e293b;
+}
+.dark main .border-slate-100,
+.dark main .border-slate-200,
+.dark main .border-slate-300 {
+  border-color: #334155;
+}
+.dark main .bg-slate-50,
+.dark main .bg-slate-50\/70 {
+  background-color: rgba(30, 41, 59, 0.55);
+}
+.dark main .text-slate-900 {
+  color: #f8fafc;
+}
+.dark main .text-slate-800 {
+  color: #e2e8f0;
+}
+.dark main .text-slate-700 {
+  color: #cbd5e1;
+}
+.dark main .text-slate-600 {
+  color: #94a3b8;
+}
+.dark main .bg-white:not(.print-area):not(.print-area *) {
+  background-color: #0f172a;
+}
+.dark .print-area,
+.dark .print-area * {
+  color: #0f172a;
+}
+.dark .print-area .bg-slate-900,
+.dark .print-area .bg-slate-900 * {
+  color: #ffffff;
 }
 
 /* Custom subtle scrollbars */
@@ -25,10 +85,10 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-slate-300 rounded-full;
+  @apply bg-slate-300 dark:bg-slate-700 rounded-full;
 }
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-slate-400;
+  @apply bg-slate-400 dark:bg-slate-600;
 }
 
 /* Voice pulse animation */
@@ -50,12 +110,13 @@
   animation: voice-ring 1.6s infinite;
 }
 
-/* Print Styles for Bills, Challans, Receipts & Statements */
+/* Print Styles — always crisp light paper regardless of dark mode! */
 @media print {
   @page {
     size: A4 portrait;
     margin: 12mm;
   }
+  html,
   body {
     background: #ffffff !important;
     color: #000000 !important;
@@ -73,6 +134,8 @@
     padding: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
   }
 }
 .print-only {
