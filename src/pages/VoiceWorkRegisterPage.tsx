@@ -1,28 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  CornerDownLeft,
   Mic,
   MicOff,
   Plus,
   Sparkles,
   Trash2,
+  UserPlus,
   Wallet,
 } from 'lucide-react';
 import { db } from '../db/database';
 import { createCustomer, createWorkEntries, recordPayment } from '../db/operations';
 import { useApp } from '../context/AppContext';
 import {
-  findBestCustomer,
-  formatPatternLineDisplay,
-  parseAmountValue,
   parseNaturalPaymentSpeech,
-  parseQtyAndUnit,
-  parseStructuredPatternLines,
-  type PatternLineDraft,
+  parseNaturalWorkSpeech,
+  type ParsedWorkItemDraft,
 } from '../lib/voiceParser';
 import { formatCurrency, formatDate, todayISO } from '../lib/utils';
-import { Badge, Card, PageHeader, WorkStatusBadge } from '../components/ui/Primitives';
+import { Badge, Card, Modal, PageHeader, WorkStatusBadge } from '../components/ui/Primitives';
 import type { Customer, PaymentMode, WorkEntry } from '../types';
 
 type SpeechRecInstance = {
@@ -43,39 +39,39 @@ const LANGUAGES = [
   { code: 'mr-IN', label: 'Marathi (मराठी)' },
 ];
 
-const emptyLine = (): PatternLineDraft => ({
-  id: Math.random().toString(36).slice(2, 10),
-  itemName: '',
-  qtyUnitRaw: '1pcs',
-  quantity: 1,
-  unit: 'pcs',
-  partyName: '',
-  amountRaw: '',
-});
-
 export function VoiceWorkRegisterPage() {
-  const { currentUser, isAdmin, dataVersion, refreshData, toast } = useApp();
+  const { currentUser, canAccessFinance, dataVersion, refreshData, toast } = useApp();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [recentEntries, setRecentEntries] = useState<WorkEntry[]>([]);
 
-  const [mode, setMode] = useState<'pattern' | 'payment'>('pattern');
+  const [mode, setMode] = useState<'natural' | 'guided' | 'manual' | 'payment'>('natural');
   const [lang, setLang] = useState('en-IN');
   const [listening, setListening] = useState(false);
-  const [rawInput, setRawInput] = useState('');
-  const [workDate, setWorkDate] = useState(todayISO());
-  const [lines, setLines] = useState<PatternLineDraft[]>([emptyLine()]);
-  const [saving, setSaving] = useState(false);
-
+  const [transcript, setTranscript] = useState('');
   const [speechSupported] = useState(
     typeof window !== 'undefined' &&
-      Boolean(
-        (window as unknown as Record<string, unknown>).SpeechRecognition ||
-          (window as unknown as Record<string, unknown>).webkitSpeechRecognition
-      )
+      Boolean((window as unknown as Record<string, unknown>).SpeechRecognition || (window as unknown as Record<string, unknown>).webkitSpeechRecognition)
   );
   const recognitionRef = useRef<SpeechRecInstance | null>(null);
 
-  // Voice Payment state (Admin only)
+  // Shared draft state for saving work entries
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [workDate, setWorkDate] = useState(todayISO());
+  const [draftItems, setDraftItems] = useState<ParsedWorkItemDraft[]>([
+    { itemName: '', quantity: 1, unit: 'pcs' },
+  ]);
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Guided Q&A step state
+  const [guidedStep, setGuidedStep] = useState(0);
+
+  // Quick-add customer modal
+  const [quickCusOpen, setQuickCusOpen] = useState(false);
+  const [newCusName, setNewCusName] = useState('');
+  const [newCusPhone, setNewCusPhone] = useState('');
+
+  // Voice Payment state
   const [payCustomerId, setPayCustomerId] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState<PaymentMode>('cash');
@@ -88,10 +84,10 @@ export function VoiceWorkRegisterPage() {
         db.workEntries.toArray(),
       ]);
       setCustomers(c.sort((a, b) => a.name.localeCompare(b.name)));
-      const mine = isAdmin ? w : w.filter((x) => x.workerId === currentUser.id);
-      setRecentEntries(mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 12));
+      const mine = canAccessFinance ? w : w.filter((x) => x.workerId === currentUser.id);
+      setRecentEntries(mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 10));
     })();
-  }, [dataVersion, isAdmin, currentUser.id]);
+  }, [dataVersion, canAccessFinance, currentUser.id]);
 
   const stopListening = () => {
     recognitionRef.current?.stop();
@@ -99,7 +95,7 @@ export function VoiceWorkRegisterPage() {
     setListening(false);
   };
 
-  const parseRawIntoLines = (text: string) => {
+  const applyParsedTranscript = (text: string) => {
     if (!text.trim()) return;
     if (mode === 'payment') {
       const res = parseNaturalPaymentSpeech(text, customers);
@@ -107,29 +103,35 @@ export function VoiceWorkRegisterPage() {
       if (res.amount) setPayAmount(String(res.amount));
       setPayMode(res.paymentMode);
       setPayNotes(res.notes || text);
-      toast('Parsed payment speech — verify & confirm!', 'info');
+      toast('Parsed payment speech — please verify & confirm!', 'info');
       return;
     }
 
-    const parsed = parseStructuredPatternLines(text, customers);
-    if (parsed.length) {
-      setLines(parsed);
-      toast(`Parsed ${parsed.length} single-line item(s)! Review below.`, 'success');
+    const res = parseNaturalWorkSpeech(text, customers);
+    if (res.customerId) {
+      setSelectedCustomerId(res.customerId);
+    } else if (res.customerName) {
+      setNewCusName(res.customerName);
+      toast(`New customer "${res.customerName}" detected — select or quick-add.`, 'info');
+    }
+    if (res.items.length) {
+      setDraftItems(res.items);
+      toast(`Parsed ${res.items.length} item(s). Review before saving!`, 'success');
     } else {
-      toast('Nothing to parse — speak or type using Star / Space / Enter.', 'info');
+      toast('Could not detect items automatically. Edit manually below.', 'info');
     }
   };
 
-  const startListening = () => {
+  const startListening = (onResultOverride?: (text: string) => void) => {
     if (!speechSupported) {
-      toast('Voice requires Chrome/Edge on Android or Desktop. You can type/paste below!', 'error');
+      toast('Voice recognition requires Chrome/Edge on Android or Desktop. Use manual input below.', 'error');
       return;
     }
     const win = window as unknown as Record<string, new () => SpeechRecInstance>;
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
     const rec = new SR();
     rec.lang = lang;
-    rec.continuous = mode === 'pattern';
+    rec.continuous = false;
     rec.interimResults = true;
 
     let finalStr = '';
@@ -141,109 +143,81 @@ export function VoiceWorkRegisterPage() {
         else interim += res[0].transcript;
       }
       const combined = (finalStr + interim).trim();
-      setRawInput(combined);
-      if (mode === 'pattern' && combined) {
-        const liveParsed = parseStructuredPatternLines(combined, customers);
-        if (liveParsed.length) setLines(liveParsed);
-      }
+      setTranscript(combined);
     };
     rec.onerror = (ev) => {
-      if (ev.error !== 'no-speech') toast(`Voice error: ${ev.error}`, 'error');
+      toast(`Voice error: ${ev.error}`, 'error');
       setListening(false);
     };
     rec.onend = () => {
       setListening(false);
-      const finalText = finalStr.trim();
-      if (finalText) {
-        setRawInput(finalText);
-        parseRawIntoLines(finalText);
+      const resultText = finalStr.trim() || transcript.trim();
+      if (resultText) {
+        if (onResultOverride) onResultOverride(resultText);
+        else applyParsedTranscript(resultText);
       }
     };
     recognitionRef.current = rec;
+    setTranscript('');
     setListening(true);
     rec.start();
   };
 
-  const appendToken = (token: string) => {
-    const next = `${rawInput}${rawInput.endsWith(' ') || !rawInput ? '' : ' '}${token}`;
-    setRawInput(next);
-    const parsed = parseStructuredPatternLines(next, customers);
-    if (parsed.length) setLines(parsed);
-  };
-
-  const updateLine = (id: string, patch: Partial<PatternLineDraft>) => {
-    setLines((prev) =>
-      prev.map((row) => {
-        if (row.id !== id) return row;
-        const next = { ...row, ...patch };
-        if ('qtyUnitRaw' in patch) {
-          const qu = parseQtyAndUnit(next.qtyUnitRaw);
-          next.quantity = qu.quantity;
-          next.unit = qu.unit;
-        }
-        if ('partyName' in patch) {
-          const match = findBestCustomer(next.partyName, customers);
-          next.customerId = match.customer?.id;
-        }
-        if ('amountRaw' in patch) {
-          next.amount = parseAmountValue(next.amountRaw);
-        }
-        next.rate =
-          next.amount !== undefined && next.quantity > 0
-            ? Math.round((next.amount / next.quantity) * 100) / 100
-            : undefined;
-        return next;
-      })
-    );
-  };
-
-  const handleSaveAllLines = async () => {
-    const validLines = lines.filter((l) => l.itemName.trim() && l.partyName.trim());
-    if (!validLines.length) {
-      toast('Enter at least one line with Item Name and Party Name.', 'error');
+  const handleSaveWork = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!selectedCustomerId) {
+      toast('Please select a customer first', 'error');
       return;
     }
-
+    const valid = draftItems.filter((i) => i.itemName.trim() && Number(i.quantity) > 0);
+    if (!valid.length) {
+      toast('Add at least one item with quantity', 'error');
+      return;
+    }
     setSaving(true);
     try {
-      // Auto-resolve or create any brand-new party names on the fly!
-      const partyCache = new Map<string, string>();
-      customers.forEach((c) => partyCache.set(c.name.toLowerCase().trim(), c.id));
-
-      const payload = [];
-      for (const l of validLines) {
-        let cusId = l.customerId ?? partyCache.get(l.partyName.toLowerCase().trim());
-        if (!cusId) {
-          const created = await createCustomer(
-            { name: l.partyName.trim(), customerType: 'company' },
-            currentUser
-          );
-          cusId = created.id;
-          partyCache.set(created.name.toLowerCase().trim(), created.id);
-        }
-        payload.push({
-          customerId: cusId,
-          itemName: l.itemName.trim(),
-          quantity: l.quantity > 0 ? l.quantity : 1,
-          unit: l.unit || 'pcs',
-          rate: l.rate,
-          amount: l.amount,
+      // Auto-add completely new item names to directory? Keep clean — only create if user wants, or store name.
+      await createWorkEntries(
+        valid.map((item) => ({
+          customerId: selectedCustomerId,
+          itemName: item.itemName.trim(),
+          quantity: Number(item.quantity),
+          unit: item.unit || 'pcs',
+          rate: item.rate !== undefined && !Number.isNaN(item.rate) ? Number(item.rate) : undefined,
+          amount: item.amount !== undefined && !Number.isNaN(item.amount) ? Number(item.amount) : undefined,
+          description: item.description || notes || undefined,
           workDate,
-          recordedVia: rawInput.trim() ? ('voice_natural' as const) : ('manual' as const),
-          voiceTranscript: rawInput.trim() || undefined,
-        });
-      }
-
-      await createWorkEntries(payload, currentUser);
-      toast(`Saved ${payload.length} line(s) into Work Register!`, 'success');
-      setRawInput('');
-      setLines([emptyLine()]);
+          recordedVia: mode === 'natural' ? 'voice_natural' : mode === 'guided' ? 'voice_guided' : 'manual',
+          voiceTranscript: transcript || undefined,
+        })),
+        currentUser
+      );
+      toast(`Saved ${valid.length} work entry(s)!`, 'success');
+      setTranscript('');
+      setNotes('');
+      setDraftItems([{ itemName: '', quantity: 1, unit: 'pcs' }]);
+      setGuidedStep(0);
       refreshData();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Failed to save work lines', 'error');
+      toast(err instanceof Error ? err.message : 'Failed to save work entry', 'error');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleQuickAddCustomer = async () => {
+    if (!newCusName.trim()) return;
+    const cus = await createCustomer(
+      { name: newCusName.trim(), phone: newCusPhone.trim(), customerType: 'company' },
+      currentUser
+    );
+    setSelectedCustomerId(cus.id);
+    setPayCustomerId(cus.id);
+    setNewCusName('');
+    setNewCusPhone('');
+    setQuickCusOpen(false);
+    refreshData();
+    toast(`Customer "${cus.name}" created!`, 'success');
   };
 
   const handleSaveVoicePayment = async (e: React.FormEvent) => {
@@ -267,103 +241,102 @@ export function VoiceWorkRegisterPage() {
       toast(`Receipt ${payment.receiptNumber} recorded (${formatCurrency(payment.amount)})`, 'success');
       setPayAmount('');
       setPayNotes('');
-      setRawInput('');
+      setTranscript('');
       refreshData();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to record payment', 'error');
     }
   };
 
-  const loadSamplePhrase = () => {
-    const sample =
-      '5/16 inch LPG hose star 1500mm long star 5/16 inch BSP F/F space 1pcs space Mondal Da space 850 enter 1/2 inch R2 star 1200mm long star 1/2 inch BSP F/F space 2pcs space Rahul Traders space 2400 enter 3/4 inch hex nipple space 3pcs space Mondal Da';
-    setRawInput(sample);
-    parseRawIntoLines(sample);
+  const updateDraft = (idx: number, patch: Partial<ParsedWorkItemDraft>) => {
+    setDraftItems((prev) =>
+      prev.map((row, i) => {
+        if (i !== idx) return row;
+        const next = { ...row, ...patch };
+        if ('rate' in patch || 'quantity' in patch) {
+          if (next.rate !== undefined && !Number.isNaN(next.rate) && next.quantity > 0) {
+            next.amount = Math.round(next.rate * next.quantity * 100) / 100;
+          }
+        }
+        return next;
+      })
+    );
   };
+
+  const GUIDED_STEPS = [
+    { title: '1. Customer Name', hint: 'Speak or pick the customer/company name' },
+    { title: '2. Item / Service', hint: 'Speak or select hydraulic pipe, fitting, repair, etc.' },
+    { title: '3. Quantity & Unit', hint: 'How many pieces/jobs?' },
+    { title: '4. Rate (Optional)', hint: 'Leave blank if rate will be added later from office' },
+    { title: '5. Confirm & Save', hint: 'Review the details and save' },
+  ];
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Voice Work Register"
-        subtitle="Single-line copy format: Item (with x) - Qty & Unit - Party - Amount"
+        subtitle="Record workshop jobs once — works offline, supports multiple items, and links directly to billing."
         actions={
-          <div className="flex items-center gap-2">
-            <input
-              type="date"
-              value={workDate}
-              onChange={(e) => setWorkDate(e.target.value)}
-              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold"
-            />
-            <select
-              value={lang}
-              onChange={(e) => setLang(e.target.value)}
-              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold"
-            >
-              {LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={lang}
+            onChange={(e) => setLang(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+          >
+            {LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.label}
+              </option>
+            ))}
+          </select>
         }
       />
 
       {/* Mode Switcher */}
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setMode('pattern');
-            setRawInput('');
-          }}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold border transition-all ${
-            mode === 'pattern'
-              ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-500'
-              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-          }`}
-        >
-          <Sparkles className="w-4 h-4" /> Single-Line Pattern (Star / Space / Enter)
-        </button>
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => {
-              setMode('payment');
-              setRawInput('');
-            }}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold border transition-all ${
-              mode === 'payment'
-                ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-500'
-                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-            }`}
-          >
-            <Wallet className="w-4 h-4" /> Voice Payment
-          </button>
-        )}
+        {[
+          { key: 'natural', label: 'Natural Voice', icon: Mic },
+          { key: 'guided', label: 'Guided Q&A', icon: Sparkles },
+          { key: 'manual', label: 'Manual Entry', icon: Plus },
+          ...(canAccessFinance ? [{ key: 'payment', label: 'Voice Payment', icon: Wallet }] : []),
+        ].map((m) => {
+          const Icon = m.icon;
+          const active = mode === m.key;
+          return (
+            <button
+              key={m.key}
+              onClick={() => {
+                setMode(m.key as typeof mode);
+                setTranscript('');
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all border ${
+                active
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {m.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Voice Mic Card */}
-      <Card className="p-5 sm:p-6 bg-gradient-to-b from-slate-900 to-slate-800 text-white border-0">
-        {mode === 'pattern' && (
-          <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-3 py-1 text-xs font-bold text-amber-300">
-              Say <strong>"STAR"</strong> → <code>x</code> (next part)
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/20 border border-sky-400/40 px-3 py-1 text-xs font-bold text-sky-300">
-              Say <strong>"SPACE"</strong> → <code>-</code> (next column)
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-bold text-emerald-300">
-              Say <strong>"ENTER"</strong> → <code>↵</code> (next line)
-            </span>
-          </div>
-        )}
+      {/* NATURAL VOICE MIC HERO */}
+      {(mode === 'natural' || mode === 'payment') && (
+        <Card className="p-6 text-center bg-gradient-to-b from-slate-900 to-slate-800 text-white border-0">
+          <p className="text-xs font-semibold uppercase tracking-wider text-amber-400">
+            {mode === 'payment' ? 'Voice Payment Recording' : 'Tap Mic & Speak Naturally'}
+          </p>
+          <p className="text-sm text-slate-300 mt-1 max-w-lg mx-auto">
+            {mode === 'payment'
+              ? 'Example: "Rahul Traders se aaj 3000 rupaye cash mile"'
+              : 'Example: "Rahul Traders ke liye 2 hydraulic pipe aur 3 hydraulic fitting 1500 rupaye"'}
+          </p>
 
-        <div className="text-center">
           <button
             type="button"
             onClick={() => (listening ? stopListening() : startListening())}
-            className={`w-20 h-20 rounded-full inline-flex items-center justify-center transition-transform active:scale-95 ${
+            className={`mt-5 w-20 h-20 rounded-full inline-flex items-center justify-center transition-transform active:scale-95 ${
               listening
                 ? 'bg-red-500 hover:bg-red-600 voice-pulse'
                 : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
@@ -372,83 +345,59 @@ export function VoiceWorkRegisterPage() {
           >
             {listening ? <MicOff className="w-8 h-8 text-white" /> : <Mic className="w-8 h-8" />}
           </button>
-          <p className="mt-2.5 text-xs text-slate-300">
+
+          <p className="mt-3 text-xs text-slate-300">
             {listening
-              ? 'Listening continuously... tap mic when done'
-              : mode === 'pattern'
-              ? 'Tap mic & speak continuously, OR type/paste lines below'
-              : 'Example: "Rahul Traders se aaj 3000 rupaye cash mile"'}
+              ? 'Listening... tap to stop'
+              : speechSupported
+              ? 'Ready to listen'
+              : 'Speech API unavailable in this browser — type or paste phrase below'}
           </p>
-        </div>
 
-        <div className="mt-4 max-w-3xl mx-auto space-y-2.5">
-          <textarea
-            rows={mode === 'pattern' ? 3 : 2}
-            value={rawInput}
-            onChange={(e) => {
-              setRawInput(e.target.value);
-              if (mode === 'pattern' && e.target.value.trim()) {
-                setLines(parseStructuredPatternLines(e.target.value, customers));
+          {/* Editable transcript box + Demo parse button */}
+          <div className="mt-4 max-w-xl mx-auto flex gap-2">
+            <input
+              type="text"
+              value={transcript}
+              onChange={(e) => setTranscript(e.target.value)}
+              placeholder={
+                mode === 'payment'
+                  ? 'Or type: Rahul Traders se 3000 cash mile'
+                  : 'Or type: Rahul Traders ke liye 2 hydraulic pipe aur 3 fitting'
               }
-            }}
-            placeholder={
-              mode === 'pattern'
-                ? '5/16" LPG hose x 1500mm long x 5/16" BSP F/F - 1pcs - Mondal Da - 850'
-                : 'Rahul Traders se 3000 cash mile'
-            }
-            className="w-full rounded-xl bg-slate-950/70 border border-slate-700 px-3.5 py-2.5 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {mode === 'pattern' ? (
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => appendToken('star ')}
-                  className="rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 px-2.5 py-1 text-xs font-bold text-amber-200"
-                >
-                  + STAR (x)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => appendToken('space ')}
-                  className="rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 px-2.5 py-1 text-xs font-bold text-sky-200"
-                >
-                  + SPACE (-)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => appendToken('enter ')}
-                  className="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 px-2.5 py-1 text-xs font-bold text-emerald-200 inline-flex items-center gap-1"
-                >
-                  <CornerDownLeft className="w-3 h-3" /> ENTER (new line)
-                </button>
-                <button
-                  type="button"
-                  onClick={loadSamplePhrase}
-                  className="rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-xs font-semibold text-slate-200"
-                >
-                  Try Sample
-                </button>
-              </div>
-            ) : (
-              <div />
-            )}
-
+              className="flex-1 rounded-xl bg-slate-950/70 border border-slate-700 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
             <button
               type="button"
-              onClick={() => parseRawIntoLines(rawInput)}
-              className="rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 px-4 py-1.5 text-xs font-extrabold"
+              onClick={() => applyParsedTranscript(transcript)}
+              className="rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2 text-xs font-bold text-white border border-white/15 shrink-0"
             >
-              Parse Now
+              Parse
             </button>
           </div>
-        </div>
-      </Card>
+          {!speechSupported && (
+            <button
+              type="button"
+              onClick={() => {
+                const sample =
+                  mode === 'payment'
+                    ? 'Rahul Traders se aaj 3000 rupaye cash mile'
+                    : 'Rahul Traders ke liye 2 hydraulic pipe aur 3 hydraulic fitting 1500 rupaye';
+                setTranscript(sample);
+                applyParsedTranscript(sample);
+              }}
+              className="mt-2 text-xs text-amber-300 underline"
+            >
+              Try sample phrase
+            </button>
+          )}
+        </Card>
+      )}
 
-      {mode === 'payment' && isAdmin ? (
+      {/* VOICE PAYMENT FORM */}
+      {mode === 'payment' && canAccessFinance ? (
         <Card className="p-5 max-w-2xl">
-          <h2 className="font-bold text-slate-900 dark:text-white mb-4">Confirm & Save Voice Payment</h2>
+          <h2 className="font-bold text-slate-900 mb-4">Confirm & Save Voice Payment</h2>
           <form onSubmit={handleSaveVoicePayment} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -477,6 +426,7 @@ export function VoiceWorkRegisterPage() {
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm tabular-nums"
+                  placeholder="3000"
                 />
               </div>
               <div>
@@ -496,9 +446,11 @@ export function VoiceWorkRegisterPage() {
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Notes</label>
                 <input
+                  type="text"
                   value={payNotes}
                   onChange={(e) => setPayNotes(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                  placeholder="Allocated to oldest bill automatically (FIFO)"
                 />
               </div>
             </div>
@@ -511,145 +463,280 @@ export function VoiceWorkRegisterPage() {
           </form>
         </Card>
       ) : (
-        /* Editable Structured Lines */
-        <Card className="p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-bold text-slate-900 dark:text-white text-base">
-                Copy Lines Preview & Edit ({lines.length})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Format: <code>Item (1–4 parts with x) - Qty & Unit - Party - Amount</code> (blank amount can be priced later by Admin)
-              </p>
+        /* GUIDED Q&A OR NATURAL/MANUAL WORK FORM */
+        <Card className="p-5">
+          {mode === 'guided' && (
+            <div className="mb-5 rounded-xl bg-sky-50 border border-sky-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase text-sky-700">
+                  Guided Step {guidedStep + 1} of {GUIDED_STEPS.length}
+                </p>
+                <h3 className="text-base font-bold text-slate-900">{GUIDED_STEPS[guidedStep].title}</h3>
+                <p className="text-xs text-slate-600">{GUIDED_STEPS[guidedStep].hint}</p>
+              </div>
+              <div className="flex gap-2">
+                {guidedStep > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setGuidedStep((s) => s - 1)}
+                    className="rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-xs font-semibold"
+                  >
+                    Back
+                  </button>
+                )}
+                {guidedStep < GUIDED_STEPS.length - 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setGuidedStep((s) => s + 1)}
+                    className="rounded-lg bg-sky-600 text-white px-3.5 py-1.5 text-xs font-semibold"
+                  >
+                    Next Step
+                  </button>
+                )}
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setLines((p) => [...p, emptyLine()])}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-bold hover:bg-slate-50"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Line
-            </button>
-          </div>
+          )}
 
-          <div className="space-y-3">
-            {lines.map((line, idx) => (
-              <div
-                key={line.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-2.5"
-              >
-                {/* Exact Copy Preview Line */}
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-mono font-semibold text-amber-700 dark:text-amber-400 break-all">
-                    #{idx + 1} &nbsp;{formatPatternLineDisplay(line)}
-                  </span>
-                  {lines.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setLines((p) => p.filter((x) => x.id !== line.id))}
-                      className="text-slate-400 hover:text-rose-600 shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                {/* 4 Structured Columns */}
-                <div className="grid grid-cols-12 gap-2">
-                  <div className="col-span-12 lg:col-span-5">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Item (use x between parts)
-                    </label>
-                    <input
-                      value={line.itemName}
-                      onChange={(e) => updateLine(line.id, { itemName: e.target.value })}
-                      placeholder='5/16" LPG hose x 1500mm long x 5/16" BSP F/F'
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div className="col-span-5 sm:col-span-3 lg:col-span-2">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Qty & Unit</label>
-                    <input
-                      value={line.qtyUnitRaw}
-                      onChange={(e) => updateLine(line.id, { qtyUnitRaw: e.target.value })}
-                      placeholder="1pcs"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
-                    />
-                  </div>
-                  <div className="col-span-7 sm:col-span-5 lg:col-span-3">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                      Party {line.partyName && !line.customerId && <span className="text-amber-600">(New!)</span>}
-                    </label>
-                    <input
-                      list="party-datalist"
-                      value={line.partyName}
-                      onChange={(e) => updateLine(line.id, { partyName: e.target.value })}
-                      placeholder="Mondal Da"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
-                    />
-                  </div>
-                  <div className="col-span-12 sm:col-span-4 lg:col-span-2">
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Amount (₹)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={line.amountRaw}
-                      onChange={(e) => updateLine(line.id, { amountRaw: e.target.value })}
-                      placeholder="Optional"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm tabular-nums"
-                    />
-                  </div>
+          <form onSubmit={handleSaveWork} className="space-y-5">
+            {/* Customer & Date */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Customer / Business *</label>
+                <div className="flex gap-2">
+                  <select
+                    required
+                    value={selectedCustomerId}
+                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+                  >
+                    <option value="">Select customer...</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.customerCode})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setQuickCusOpen(true)}
+                    className="rounded-xl border border-slate-300 hover:bg-slate-50 px-3 py-2 text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                    title="Quick-create customer"
+                  >
+                    <UserPlus className="w-4 h-4" /> New
+                  </button>
                 </div>
               </div>
-            ))}
-          </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Work Date</label>
+                <input
+                  type="date"
+                  value={workDate}
+                  onChange={(e) => setWorkDate(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                />
+              </div>
+            </div>
 
-          <datalist id="party-datalist">
-            {customers.map((c) => (
-              <option key={c.id} value={c.name} />
-            ))}
-          </datalist>
+            {/* Multiple Items List */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                  Work Items ({draftItems.length})
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setDraftItems((p) => [...p, { itemName: '', quantity: 1, unit: 'pcs' }])}
+                  className="text-xs font-semibold text-amber-600 hover:text-amber-700 inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Another Item
+                </button>
+              </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <p className="text-xs text-slate-500">
-              Recorded by <strong>{currentUser.fullName}</strong> • New party names are created automatically
-            </p>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSaveAllLines()}
-              className="rounded-xl bg-slate-900 dark:bg-amber-500 hover:bg-slate-800 dark:hover:bg-amber-400 text-white dark:text-slate-950 font-bold text-sm px-6 py-2.5 inline-flex items-center gap-2"
-            >
-              <CheckCircle2 className="w-4 h-4" /> Save {lines.length} Line(s)
-            </button>
-          </div>
+              <div className="space-y-3">
+                {draftItems.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 grid grid-cols-12 gap-2.5 items-end"
+                  >
+                    <div className="col-span-12 sm:col-span-4">
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Work / Item Description (as spoken or written) *
+                      </label>
+                      <input
+                        value={row.itemName}
+                        onChange={(e) => updateDraft(idx, { itemName: e.target.value })}
+                        placeholder="Speak or type exact work done..."
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Qty *</label>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={row.quantity}
+                        onChange={(e) => updateDraft(idx, { quantity: Number(e.target.value) })}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums"
+                      />
+                    </div>
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Unit</label>
+                      <select
+                        value={row.unit}
+                        onChange={(e) => updateDraft(idx, { unit: e.target.value })}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
+                      >
+                        <option value="pcs">pcs</option>
+                        <option value="job">job</option>
+                        <option value="set">set</option>
+                        <option value="mtr">mtr</option>
+                        <option value="ft">ft</option>
+                        <option value="kg">kg</option>
+                        <option value="ltr">ltr</option>
+                      </select>
+                    </div>
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Rate (Optional)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={row.rate ?? ''}
+                        onChange={(e) =>
+                          updateDraft(idx, { rate: e.target.value === '' ? undefined : Number(e.target.value) })
+                        }
+                        placeholder="Later"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums"
+                      />
+                    </div>
+                    <div className="col-span-10 sm:col-span-1 text-right">
+                      <p className="text-[11px] text-slate-400">Amt</p>
+                      <p className="text-xs font-bold text-slate-800 tabular-nums py-2">
+                        {row.amount !== undefined ? formatCurrency(row.amount) : '—'}
+                      </p>
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 flex justify-end">
+                      {draftItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setDraftItems((p) => p.filter((_, i) => i !== idx))}
+                          className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Notes / Special Instructions (Optional)</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Machine number, urgent delivery note, pipe size..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+              <p className="text-xs text-slate-500">
+                Recorded by <strong>{currentUser.fullName}</strong> • Saved as <strong>Unbilled</strong>
+              </p>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold text-sm px-6 py-2.5 inline-flex items-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4" /> Save {draftItems.length} Entry(s)
+              </button>
+            </div>
+          </form>
         </Card>
       )}
 
       {/* Recent Entries */}
       <Card className="overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-          <h2 className="font-bold text-slate-900 dark:text-white text-sm">Recent Recorded Copy Lines</h2>
+        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <h2 className="font-bold text-slate-900 text-sm">Recent Recorded Entries</h2>
           <Badge variant="slate">{recentEntries.length} latest</Badge>
         </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-          {recentEntries.map((w) => (
-            <div key={w.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-sm font-mono font-semibold text-slate-900 dark:text-white break-words">
-                  {w.itemName} - {w.quantity}
-                  {w.unit} - {w.customerName}
-                  {w.amount !== undefined ? ` - ${formatCurrency(w.amount)}` : ''}
-                </p>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  {w.workCode} • {formatDate(w.workDate)} • {w.workerName.split(' ')[0]}
-                </p>
-              </div>
-              <WorkStatusBadge status={w.billingStatus} />
-            </div>
-          ))}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-2.5 text-left">Code</th>
+                <th className="px-4 py-2.5 text-left">Date</th>
+                <th className="px-4 py-2.5 text-left">Customer</th>
+                <th className="px-4 py-2.5 text-left">Item</th>
+                <th className="px-4 py-2.5 text-right">Qty</th>
+                <th className="px-4 py-2.5 text-right">Amount</th>
+                <th className="px-4 py-2.5 text-left">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {recentEntries.map((w) => (
+                <tr key={w.id} className="hover:bg-slate-50/60">
+                  <td className="px-4 py-2.5 font-mono text-xs text-slate-500">{w.workCode}</td>
+                  <td className="px-4 py-2.5 text-xs text-slate-600 whitespace-nowrap">{formatDate(w.workDate)}</td>
+                  <td className="px-4 py-2.5 font-medium text-slate-900">{w.customerName}</td>
+                  <td className="px-4 py-2.5 text-slate-700">{w.itemName}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                    {w.quantity} {w.unit}
+                  </td>
+                  <td className="px-4 py-2.5 text-right tabular-nums font-medium">
+                    {w.amount !== undefined ? formatCurrency(w.amount) : <span className="text-slate-400">Pending</span>}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <WorkStatusBadge status={w.billingStatus} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </Card>
+
+      {/* Quick Create Customer Modal */}
+      <Modal open={quickCusOpen} onClose={() => setQuickCusOpen(false)} title="Quick Add Customer" size="md">
+        <div className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Business / Person Name *</label>
+            <input
+              type="text"
+              value={newCusName}
+              onChange={(e) => setNewCusName(e.target.value)}
+              placeholder="e.g. Mahesh Hydraulics"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Phone (Optional)</label>
+            <input
+              type="tel"
+              value={newCusPhone}
+              onChange={(e) => setNewCusPhone(e.target.value)}
+              placeholder="98250 00000"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setQuickCusOpen(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium">
+              Cancel
+            </button>
+            <button
+              onClick={() => void handleQuickAddCustomer()}
+              className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold"
+            >
+              Create & Select
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
