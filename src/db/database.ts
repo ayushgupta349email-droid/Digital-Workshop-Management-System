@@ -7,6 +7,7 @@ import type {
   Challan,
   Customer,
   DeviceRecord,
+  InventoryItem,
   LedgerEntry,
   Payment,
   PaymentAllocation,
@@ -33,6 +34,7 @@ export class WorkshopDatabase extends Dexie {
   adjustments!: Table<Adjustment, string>;
   auditLogs!: Table<AuditLog, string>;
   syncQueue!: Table<SyncQueueItem, number>;
+  inventoryItems!: Table<InventoryItem, string>;
 
   constructor() {
     super('WorkshopManagementDB_v1');
@@ -52,6 +54,24 @@ export class WorkshopDatabase extends Dexie {
       adjustments: 'id, adjustmentNumber, customerId, billId, adjustmentDate',
       auditLogs: 'id, entityType, entityId, action, createdAt',
       syncQueue: '++id, entityType, entityId, status, idempotencyKey',
+    });
+    this.version(2).stores({
+      settings: 'id',
+      sequences: 'docType',
+      users: 'id, role, isActive',
+      devices: 'id, userId, deviceCode, isActive',
+      customers: 'id, customerCode, name, status, syncState',
+      items: 'id, name, category, isActive, syncState',
+      workEntries: 'id, workCode, customerId, workDate, billingStatus, billId, challanId, workerId, syncState, idempotencyKey',
+      challans: 'id, challanNumber, customerId, challanDate, status, billId, syncState',
+      bills: 'id, billNumber, customerId, billDate, dueDate, status, syncState, idempotencyKey',
+      payments: 'id, receiptNumber, customerId, paymentDate, paymentMode, status, syncState, idempotencyKey',
+      paymentAllocations: 'id, paymentId, billId, isReversed',
+      ledgerEntries: 'id, customerId, entryDate, entryType, referenceType, referenceId',
+      adjustments: 'id, adjustmentNumber, customerId, billId, adjustmentDate',
+      auditLogs: 'id, entityType, entityId, action, createdAt',
+      syncQueue: '++id, entityType, entityId, status, idempotencyKey',
+      inventoryItems: 'id, name, status, category, updatedAt',
     });
   }
 }
@@ -82,5 +102,10 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   billFooterNote: 'Thank you for your business. Please clear dues by the due date.',
   receiptFooterNote: 'Payment received with thanks. Retain this receipt for your records.',
   financialYearStartMonth: 4,
+  workerCanManageInventory: false,
+  upiId: '',
+  upiPayeeName: 'Ayush Enterprise',
+  supabaseDbQuotaMb: 500,
+  supabaseStorageQuotaMb: 1024,
   updatedAt: new Date().toISOString(),
 };

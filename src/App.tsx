@@ -8,6 +8,7 @@ import { VoiceWorkRegisterPage } from './pages/VoiceWorkRegisterPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { CustomerDetailPage } from './pages/CustomerDetailPage';
 import { WorkPage } from './pages/WorkPage';
+import { InventoryPage } from './pages/InventoryPage';
 import { ChallansPage } from './pages/ChallansPage';
 import { BillingPage } from './pages/BillingPage';
 import { PaymentsPage } from './pages/PaymentsPage';
@@ -18,7 +19,7 @@ import { AuditPage } from './pages/AuditPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 function AppRoutes() {
-  const { ready, activePortal, isAdmin } = useApp();
+  const { ready, activePortal, isAdmin, settings } = useApp();
 
   if (!ready) {
     return (
@@ -43,6 +44,10 @@ function AppRoutes() {
         <Route path="/work" element={<WorkPage />} />
         <Route path="/customers" element={<CustomersPage />} />
         <Route path="/customers/:id" element={<CustomerDetailPage />} />
+        <Route
+          path="/inventory"
+          element={isAdmin || settings.workerCanManageInventory ? <InventoryPage /> : <Navigate to="/" replace />}
+        />
 
         {/* Office / Admin Portal Only */}
         <Route path="/challans" element={isAdmin ? <ChallansPage /> : <Navigate to="/" replace />} />

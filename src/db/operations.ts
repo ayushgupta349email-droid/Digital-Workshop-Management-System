@@ -11,6 +11,8 @@ import type {
   Customer,
   CustomerType,
   DocumentLineItem,
+  InventoryItem,
+  InventoryStatus,
   LedgerEntry,
   Payment,
   PaymentAllocation,
@@ -1237,6 +1239,166 @@ export async function createAdjustment(
   });
 
   return adj;
+}
+
+// ============================================================================
+// Standalone Inventory Availability (NOT connected to sales/billing)
+// ============================================================================
+
+export async function saveInventoryItem(
+  input: {
+    id?: string;
+    name: string;
+    category?: string;
+    location?: string;
+    status: InventoryStatus;
+    notes?: string;
+  },
+  actor: UserProfile
+): Promise<InventoryItem> {
+  const now = nowISO();
+  const existing = input.id ? await db.inventoryItems.get(input.id) : undefined;
+  const item: InventoryItem = {
+    id: existing?.id ?? uid(),
+    name: input.name.trim(),
+    category: input.category?.trim() || undefined,
+    location: input.location?.trim() || undefined,
+    status: input.status,
+    notes: input.notes?.trim() || undefined,
+    updatedBy: actor.id,
+    updatedByName: actor.fullName,
+    syncState: isSupabaseConfigured ? 'pending_sync' : 'local',
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  await db.inventoryItems.put(item);
+  await enqueueSync('inventory_items', item.id, { ...item });
+  return item;
+}
+
+export async function updateInventoryStatus(
+  id: string,
+  status: InventoryStatus,
+  actor: UserProfile
+): Promise<void> {
+  const existing = await db.inventoryItems.get(id);
+  if (!existing) throw new Error('Inventory item not found');
+  const next: InventoryItem = {
+    ...existing,
+    status,
+    updatedBy: actor.id,
+    updatedByName: actor.fullName,
+    syncState: isSupabaseConfigured ? 'pending_sync' : 'local',
+    updatedAt: nowISO(),
+  };
+  await db.inventoryItems.put(next);
+  await enqueueSync('inventory_items', id, { ...next });
+}
+
+export async function deleteInventoryItem(id: string): Promise<void> {
+  await db.inventoryItems.delete(id);
+}
+
+// ============================================================================
+// Storage & Database Usage Measurement (%)
+// ============================================================================
+
+export interface StorageUsageReport {
+  source: 'supabase_live' | 'estimated';
+  dbUsedBytes: number;
+  dbQuotaBytes: number;
+  dbPercent: number;
+  fileUsedBytes: number;
+  fileQuotaBytes: number;
+  filePercent: number;
+  totalRows: number;
+  localBytes: number;
+  tableBreakdown: Array<{ table: string; rows: number; bytes: number }>;
+  note: string;
+}
+
+export async function measureStorageUsage(settings: BusinessSettings): Promise<StorageUsageReport> {
+  const dbQuotaMb = Math.max(1, Number(settings.supabaseDbQuotaMb ?? 500));
+  const storageQuotaMb = Math.max(1, Number(settings.supabaseStorageQuotaMb ?? 1024));
+  const dbQuotaBytes = dbQuotaMb * 1024 * 1024;
+  const fileQuotaBytes = storageQuotaMb * 1024 * 1024;
+
+  // Measure actual serialized bytes across all local IndexedDB tables
+  const tables: Array<[string, () => Promise<unknown[]>]> = [
+    ['customers', () => db.customers.toArray()],
+    ['work_entries', () => db.workEntries.toArray()],
+    ['bills', () => db.bills.toArray()],
+    ['challans', () => db.challans.toArray()],
+    ['payments', () => db.payments.toArray()],
+    ['ledger_entries', () => db.ledgerEntries.toArray()],
+    ['inventory_items', () => db.inventoryItems.toArray()],
+    ['audit_logs', () => db.auditLogs.toArray()],
+  ];
+
+  const enc = new TextEncoder();
+  let localBytes = 0;
+  let totalRows = 0;
+  const tableBreakdown: Array<{ table: string; rows: number; bytes: number }> = [];
+
+  for (const [name, fetcher] of tables) {
+    const rows = await fetcher();
+    const bytes = enc.encode(JSON.stringify(rows)).length;
+    totalRows += rows.length;
+    localBytes += bytes;
+    tableBreakdown.push({ table: name, rows: rows.length, bytes });
+  }
+
+  // Add logo data URL size if uploaded in settings
+  const logoBytes = settings.logoDataUrl ? enc.encode(settings.logoDataUrl).length : 0;
+
+  // Attempt live Supabase DB/Storage RPC if configured & authenticated
+  const client = getSupabaseClient();
+  if (client) {
+    try {
+      const { data: session } = await client.auth.getSession();
+      if (session?.session) {
+        const { data, error } = await client.rpc('get_storage_usage');
+        if (!error && data && typeof data === 'object') {
+          const d = data as { db_bytes?: number; storage_bytes?: number };
+          const dbUsedBytes = Number(d.db_bytes ?? 0);
+          const fileUsedBytes = Number(d.storage_bytes ?? 0);
+          return {
+            source: 'supabase_live',
+            dbUsedBytes,
+            dbQuotaBytes,
+            dbPercent: Math.min(100, round2((dbUsedBytes / dbQuotaBytes) * 100)),
+            fileUsedBytes,
+            fileQuotaBytes,
+            filePercent: Math.min(100, round2((fileUsedBytes / fileQuotaBytes) * 100)),
+            totalRows,
+            localBytes: localBytes + logoBytes,
+            tableBreakdown,
+            note: 'Live database & storage bucket usage read directly from Supabase.',
+          };
+        }
+      }
+    } catch {
+      // Fall through cleanly to estimated measurement
+    }
+  }
+
+  // Honest fallback estimate (includes Postgres row overhead factor ~2.5x vs compact JSON)
+  const estimatedDbBytes = Math.round(localBytes * 2.5);
+  return {
+    source: 'estimated',
+    dbUsedBytes: estimatedDbBytes,
+    dbQuotaBytes,
+    dbPercent: Math.min(100, round2((estimatedDbBytes / dbQuotaBytes) * 100)),
+    fileUsedBytes: logoBytes,
+    fileQuotaBytes,
+    filePercent: Math.min(100, round2((logoBytes / fileQuotaBytes) * 100)),
+    totalRows,
+    localBytes: localBytes + logoBytes,
+    tableBreakdown,
+    note: client
+      ? 'Estimated from local records. Sign in & run migration 0003 in Supabase SQL Editor for live Postgres byte metering.'
+      : 'Measured from local IndexedDB records against your configured Supabase quota.',
+  };
 }
 
 // ============================================================================

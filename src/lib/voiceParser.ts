@@ -10,6 +10,19 @@ export interface ParsedWorkItemDraft {
   description?: string;
 }
 
+export interface PatternLineDraft {
+  id: string;
+  itemName: string;
+  qtyUnitRaw: string;
+  quantity: number;
+  unit: string;
+  partyName: string;
+  customerId?: string;
+  amountRaw: string;
+  amount?: number;
+  rate?: number;
+}
+
 export interface ParsedWorkResult {
   transcript: string;
   customerId?: string;
@@ -35,9 +48,7 @@ const WORD_NUMBERS: Record<string, number> = {
   zero: 0, ek: 1, one: 1, do: 2, two: 2, teen: 3, tin: 3, three: 3,
   char: 4, chaar: 4, four: 4, panch: 5, paanch: 5, five: 5,
   chhe: 6, chhah: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8,
-  nau: 9, nine: 9, das: 10, ten: 10, gyarah: 11, barah: 12,
-  pandrah: 15, bees: 20, pachees: 25, tees: 30, chalis: 40, pachas: 50,
-  sau: 100, hazaar: 1000, hajar: 1000,
+  nau: 9, nine: 9, das: 10, ten: 10,
   'एक': 1, 'दो': 2, 'तीन': 3, 'चार': 4, 'पांच': 5, 'पाँच': 5,
   'छह': 6, 'सात': 7, 'आठ': 8, 'नौ': 9, 'दस': 10,
 };
@@ -61,25 +72,64 @@ function normalizeNumbers(text: string): string {
   return out;
 }
 
-function detectUnit(segment: string, fallback = 'pcs'): string {
-  for (const [rx, unit] of UNIT_ALIASES) {
-    if (rx.test(segment)) return unit;
-  }
-  return fallback;
+export function normalizeHydraulicShorthand(raw: string): string {
+  return raw
+    // "5/16 inch" or "1/2 inches" -> 5/16" or 1/2"
+    .replace(/(\d+(?:\/\d+)?|\d+\.\d+)\s*(?:inch|inches|इंच)\b/gi, '$1"')
+    // "1200 mm" -> 1200mm
+    .replace(/(\d+)\s+mm\b/gi, '$1mm')
+    // "f by f" / "f/f" -> F/F
+    .replace(/\b([fm])\s*(?:by|\/)\s*([fm])\b/gi, (_, a: string, b: string) => `${a.toUpperCase()}/${b.toUpperCase()}`)
+    // Common uppercase hydraulic acronyms
+    .replace(/\blpg\b/gi, 'LPG')
+    .replace(/\bbsp\b/gi, 'BSP')
+    .replace(/\bnpt\b/gi, 'NPT')
+    .replace(/\bjic\b/gi, 'JIC')
+    .replace(/\borfs\b/gi, 'ORFS')
+    .replace(/\br\s*([1246])\b/gi, 'R$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-function findBestCustomer(
+export function parseQtyAndUnit(raw: string): { quantity: number; unit: string } {
+  const cleaned = normalizeNumbers(raw.trim());
+  const qtyMatch = cleaned.match(/(\d+(?:\.\d{1,3})?)/);
+  const quantity = qtyMatch ? Number(qtyMatch[1]) || 1 : 1;
+  let unit = 'pcs';
+  for (const [rx, u] of UNIT_ALIASES) {
+    if (rx.test(cleaned)) {
+      unit = u;
+      break;
+    }
+  }
+  return { quantity, unit };
+}
+
+export function parseAmountValue(raw: string): number | undefined {
+  const cleaned = normalizeNumbers(raw.trim())
+    .replace(/[₹,]/g, '')
+    .replace(/\b(rs\.?|inr|rupaye|rupees?|रुपये|रुपए|amount|none|nil|blank)\b/gi, '')
+    .trim();
+  if (!cleaned) return undefined;
+  const m = cleaned.match(/(\d+(?:\.\d{1,2})?)/);
+  if (!m) return undefined;
+  const val = Number(m[1]);
+  return Number.isFinite(val) && val >= 0 ? val : undefined;
+}
+
+export function findBestCustomer(
   text: string,
   customers: Customer[]
 ): { customer?: Customer; confidence: number } {
-  const lower = text.toLowerCase();
+  const lower = text.toLowerCase().trim();
+  if (!lower) return { confidence: 0 };
   let best: Customer | undefined;
   let bestScore = 0;
 
   for (const c of customers) {
     if (c.status !== 'active') continue;
     const cname = c.name.toLowerCase();
-    if (lower.includes(cname)) {
+    if (lower === cname || lower.includes(cname)) {
       return { customer: c, confidence: 1 };
     }
     const score = similarityScore(cname, lower);
@@ -94,104 +144,101 @@ function findBestCustomer(
   return { customer: bestScore >= 0.55 ? best : undefined, confidence: bestScore };
 }
 
-function capitalizeWords(str: string): string {
-  return str
-    .trim()
-    .split(/\s+/)
-    .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
-    .join(' ');
+/**
+ * Formats a PatternLineDraft into the exact single-line workshop copy notation:
+ * "5/16\" LPG hose x 1500mm long x 5/16\" BSP F/F - 1pcs - Mondal Da - ₹850"
+ */
+export function formatPatternLineDisplay(line: PatternLineDraft): string {
+  const item = line.itemName.trim() || 'Item';
+  const qty = `${line.quantity}${line.unit}`;
+  const party = line.partyName.trim() || 'Party';
+  const amt = line.amount !== undefined ? `₹${line.amount}` : 'Amount';
+  return `${item} - ${qty} - ${party} - ${amt}`;
 }
 
 /**
- * Free-form natural voice parser — NO item directory required!
- * Records exact spoken/written item descriptions directly from speech.
- * Example: "Rahul Traders ke liye 2 hydraulic pipe 1 inch aur 3 elbow fitting 1500 rupaye"
+ * Parses continuous voice speech OR literal typed copy lines using the exact command protocol:
+ *  - "Star"  (or "x" / "cross" / "स्टार")        => divides item parts with " x "
+ *  - "Space" (or " - " / "dash" / "स्पेस")       => moves column: Item -> Qty&Unit -> Party -> Amount
+ *  - "Enter" (or newline / "next line" / "एंटर") => starts next item line
+ *
+ * Example spoken:
+ *  "5/16 inch LPG hose star 1500mm long star 5/16 inch BSP F/F space 1 pcs space Mondal Da space 850 enter 3/4 inch hex nipple space 2 pcs space Mondal Da space 300"
+ */
+export function parseStructuredPatternLines(
+  rawInput: string,
+  customers: Customer[]
+): PatternLineDraft[] {
+  const text = rawInput.trim();
+  if (!text) return [];
+
+  // Split lines by spoken "enter" / "next line" / "new line" / actual newlines
+  const rawLines = text
+    .split(/(?:\r?\n|\b(?:enter|next line|new line)\b|एंटर|नई लाइन)/gi)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const makeId = () => Math.random().toString(36).slice(2, 10);
+
+  return rawLines.map((lineText) => {
+    // Split columns by spoken "space" / "स्पेस" / "dash" OR literal " - "
+    const cols = lineText
+      .split(/(?:\s*-\s+|\s+-\s*|\b(?:space|dash)\b|स्पेस)/gi)
+      .map((c) => c.trim());
+
+    const rawItem = cols[0] ?? '';
+    const rawQty = cols[1] ?? '1pcs';
+    const rawParty = cols[2] ?? '';
+    const rawAmt = cols[3] ?? '';
+
+    // Convert spoken "star" / "cross" / "स्टार" / " x " inside the item column to crisp " x "
+    const parts = rawItem
+      .split(/(?:\b(?:star|cross|multiply)\b|स्टार|तारा|\s+[xX×]\s+)/gi)
+      .map((p) => normalizeHydraulicShorthand(p))
+      .filter(Boolean);
+    const formattedItem = parts.join(' x ');
+
+    const { quantity, unit } = parseQtyAndUnit(rawQty);
+    const amount = parseAmountValue(rawAmt);
+    const rate = amount !== undefined && quantity > 0 ? Math.round((amount / quantity) * 100) / 100 : undefined;
+    const match = findBestCustomer(rawParty, customers);
+
+    return {
+      id: makeId(),
+      itemName: formattedItem,
+      qtyUnitRaw: `${quantity}${unit}`,
+      quantity,
+      unit,
+      partyName: match.customer?.name ?? rawParty.trim(),
+      customerId: match.customer?.id,
+      amountRaw: amount !== undefined ? String(amount) : '',
+      amount,
+      rate,
+    };
+  });
+}
+
+/**
+ * Legacy helper kept for simple single-phrase fallback parsing.
  */
 export function parseNaturalWorkSpeech(
   rawTranscript: string,
   customers: Customer[]
 ): ParsedWorkResult {
-  const normalized = normalizeNumbers(rawTranscript.trim());
-  const { customer, confidence } = findBestCustomer(normalized, customers);
-
-  let customerName = customer?.name ?? '';
-  if (!customerName) {
-    const m = normalized.match(/^(.+?)\s+(?:ke liye|ki liye|for|ko|ka|ki|के लिए|को)\b/i);
-    if (m?.[1]) customerName = capitalizeWords(m[1].trim());
-  }
-
-  let body = normalized;
-  if (customer) {
-    const esc = customer.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    body = body.replace(new RegExp(esc, 'i'), ' ');
-  } else if (customerName) {
-    const esc = customerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    body = body.replace(new RegExp(esc, 'i'), ' ');
-  }
-
-  body = body
-    .replace(/\b(ke liye|ki liye|for|record|entry|add|aaj|today|के लिए|का|की|आज)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  // Split multi-item speech clauses by "aur", "and", ",", "+", "&", "और"
-  const clauses = body
-    .split(/\s*(?:\baur\b|\band\b|\bplus\b|,|\+|&|और|अने)\s*/i)
-    .map((c) => c.trim())
-    .filter((c) => c.length >= 2);
-
-  const parsedItems: ParsedWorkItemDraft[] = [];
-
-  for (const clause of clauses) {
-    let amount: number | undefined;
-    let cleaned = clause;
-
-    // Extract explicit amount if spoken ("1500 rupaye", "₹500", "rs 800")
-    const amtMatch = cleaned.match(
-      /(?:₹|rs\.?|inr)\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*(?:rupaye|rupees?|rs\.?|रुपये|रुपए|₹)/i
-    );
-    if (amtMatch) {
-      amount = Number(amtMatch[1] || amtMatch[2]);
-      cleaned = cleaned.replace(amtMatch[0], ' ').trim();
-    }
-
-    // Extract quantity (first number at start or anywhere remaining)
-    let quantity = 1;
-    const qtyMatch = cleaned.match(/^\s*(\d+(?:\.\d{1,2})?)\b/) || cleaned.match(/\b(\d+(?:\.\d{1,2})?)\b/);
-    if (qtyMatch) {
-      quantity = Number(qtyMatch[1]) || 1;
-      cleaned = cleaned.replace(qtyMatch[0], ' ').trim();
-    }
-
-    const unit = detectUnit(clause, 'pcs');
-    // Remove only trailing standalone unit words so the spoken description remains natural & exact
-    const freeTextName = cleaned
-      .replace(/\b(pcs|pc|piece|pieces|nag|nos|job|jobs|set|sets|mtr|meter|meters|ft|feet|kg|ltr|नग|पीस)\b/gi, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    if (!freeTextName) continue;
-
-    const rate =
-      amount !== undefined && quantity > 0
-        ? Math.round((amount / quantity) * 100) / 100
-        : undefined;
-
-    parsedItems.push({
-      itemName: capitalizeWords(freeTextName),
-      quantity,
-      unit,
-      rate,
-      amount,
-    });
-  }
-
+  const lines = parseStructuredPatternLines(rawTranscript, customers);
+  const first = lines[0];
   return {
     transcript: rawTranscript,
-    customerId: customer?.id,
-    customerName,
-    customerConfidence: confidence,
-    items: parsedItems,
+    customerId: first?.customerId,
+    customerName: first?.partyName ?? '',
+    customerConfidence: first?.customerId ? 1 : 0,
+    items: lines.map((l) => ({
+      itemName: l.itemName,
+      quantity: l.quantity,
+      unit: l.unit,
+      rate: l.rate,
+      amount: l.amount,
+    })),
   };
 }
 
@@ -209,7 +256,7 @@ export function parseNaturalPaymentSpeech(
   let customerName = customer?.name ?? '';
   if (!customerName) {
     const m = normalized.match(/^(.+?)\s+(?:se|from|ne|द्वारा|से|ने)\b/i);
-    if (m?.[1]) customerName = capitalizeWords(m[1].trim());
+    if (m?.[1]) customerName = m[1].trim();
   }
 
   let amount: number | undefined;

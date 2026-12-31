@@ -60,7 +60,28 @@ export interface BusinessSettings {
   workerPortalPasswordHash?: string;
   workerPortalPasswordUpdatedAt?: string;
   adminPortalPasswordHash?: string;
+  workerCanManageInventory?: boolean;
+  upiId?: string;
+  upiPayeeName?: string;
+  supabaseDbQuotaMb?: number;
+  supabaseStorageQuotaMb?: number;
   migrationDate?: string;
+  updatedAt: string;
+}
+
+export type InventoryStatus = 'high' | 'medium' | 'low';
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  category?: string;
+  location?: string;
+  status: InventoryStatus;
+  notes?: string;
+  updatedBy: string;
+  updatedByName: string;
+  syncState: SyncState;
+  createdAt: string;
   updatedAt: string;
 }
 

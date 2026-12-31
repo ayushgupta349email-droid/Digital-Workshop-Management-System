@@ -1,11 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, Database, LogIn, LogOut, RefreshCw, Save, Trash2 } from 'lucide-react';
-import { checkSupabaseSchemaStatus, updateBusinessSettings } from '../db/operations';
+import { Cloud, Database, HardDrive, LogIn, LogOut, QrCode, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { checkSupabaseSchemaStatus, measureStorageUsage, updateBusinessSettings, type StorageUsageReport } from '../db/operations';
 import { clearAllDataAndReset } from '../db/seed';
 import { getSupabaseClient, getSupabaseInfo } from '../lib/supabase';
+import { generateUpiQrDataUrl, hasUpiConfigured } from '../lib/upi';
 import { useApp } from '../context/AppContext';
 import { Badge, Card, PageHeader } from '../components/ui/Primitives';
 import type { BusinessSettings } from '../types';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 export function SettingsPage() {
   const { settings, currentUser, refreshData, toast, pendingSyncCount, triggerSync } = useApp();
@@ -19,10 +27,33 @@ export function SettingsPage() {
   const [authName, setAuthName] = useState('');
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [storageReport, setStorageReport] = useState<StorageUsageReport | null>(null);
+  const [sampleQr, setSampleQr] = useState<string>('');
 
   useEffect(() => {
     setForm(settings);
+    void measureStorageUsage(settings).then(setStorageReport);
   }, [settings]);
+
+  useEffect(() => {
+    if (!hasUpiConfigured(form) || !form.upiId) {
+      setSampleQr('');
+      return;
+    }
+    let mounted = true;
+    void generateUpiQrDataUrl({
+      upiId: form.upiId,
+      payeeName: form.upiPayeeName || form.businessName,
+      amount: 2000,
+      note: 'Sample Bill WB-00001',
+      width: 160,
+    }).then((url) => {
+      if (mounted) setSampleQr(url);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [form.upiId, form.upiPayeeName, form.businessName]);
 
   useEffect(() => {
     const client = getSupabaseClient();
@@ -309,6 +340,178 @@ export function SettingsPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">Receipt Footer Note</label>
               <textarea rows={2} value={form.receiptFooterNote} onChange={(e) => setForm({ ...form, receiptFooterNote: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
             </div>
+          </div>
+        </Card>
+
+        {/* UPI Payment QR Code Settings (for Bill Amount-Locked QR) */}
+        <Card className="p-5 space-y-4">
+          <div className="flex items-center gap-2">
+            <QrCode className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <h2 className="font-bold text-slate-900 dark:text-white">Bill UPI Payment QR Code</h2>
+              <p className="text-xs text-slate-500">
+                Automatically prints a QR code on every bill with the exact bill amount pre-filled — customers just enter their PIN.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Your UPI ID *</label>
+                <input
+                  value={form.upiId || ''}
+                  onChange={(e) => setForm({ ...form, upiId: e.target.value })}
+                  placeholder="e.g. ayushenterprise@okaxis"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Payee Name</label>
+                <input
+                  value={form.upiPayeeName || ''}
+                  onChange={(e) => setForm({ ...form, upiPayeeName: e.target.value })}
+                  placeholder="Ayush Enterprise"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <p className="sm:col-span-2 text-[11px] text-slate-500">
+                Works with Google Pay, PhonePe, Paytm, BHIM & all UPI apps. Generated 100% offline inside both Bill Preview and Bill PDFs!
+              </p>
+            </div>
+
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-3 bg-slate-50/70">
+              {sampleQr ? (
+                <>
+                  <img src={sampleQr} alt="Sample ₹2,000 UPI QR" className="w-24 h-24 rounded-lg bg-white p-1" />
+                  <p className="text-[10px] font-bold text-emerald-700 mt-1.5">Sample ₹2,000 Bill QR</p>
+                </>
+              ) : (
+                <p className="text-[11px] text-slate-400 text-center py-4">
+                  Enter a valid UPI ID (with @) to preview QR
+                </p>
+              )}
+            </div>
+          </div>
+        </Card>
+
+        {/* Supabase Storage & Database Usage Meter (%) */}
+        <Card className="p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <HardDrive className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+              <div>
+                <h2 className="font-bold text-slate-900 dark:text-white">Supabase Storage & Database Usage (%)</h2>
+                <p className="text-xs text-slate-500">
+                  {storageReport?.note || 'Measuring storage...'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge variant={storageReport?.source === 'supabase_live' ? 'emerald' : 'amber'}>
+                {storageReport?.source === 'supabase_live' ? 'Live Postgres Meter' : 'Estimated Usage'}
+              </Badge>
+              <button
+                type="button"
+                onClick={() => void measureStorageUsage(form).then(setStorageReport)}
+                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-50"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {storageReport && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Database Meter */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+                <div className="flex justify-between items-baseline">
+                  <span className="text-xs font-bold uppercase text-slate-500">Database Used</span>
+                  <span className="text-lg font-extrabold tabular-nums text-slate-900 dark:text-white">
+                    {storageReport.dbPercent.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="w-full h-3 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      storageReport.dbPercent >= 80
+                        ? 'bg-rose-500'
+                        : storageReport.dbPercent >= 50
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500'
+                    }`}
+                    style={{ width: `${Math.max(storageReport.dbPercent > 0 ? 1.5 : 0, storageReport.dbPercent)}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-[11px] text-slate-500 tabular-nums">
+                  <span>{formatBytes(storageReport.dbUsedBytes)} used</span>
+                  <span>
+                    {formatBytes(Math.max(0, storageReport.dbQuotaBytes - storageReport.dbUsedBytes))} left (
+                    {(100 - storageReport.dbPercent).toFixed(2)}%)
+                  </span>
+                </div>
+              </div>
+
+              {/* File Storage Meter */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+                <div className="flex justify-between items-baseline">
+                  <span className="text-xs font-bold uppercase text-slate-500">File Storage Used</span>
+                  <span className="text-lg font-extrabold tabular-nums text-slate-900 dark:text-white">
+                    {storageReport.filePercent.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="w-full h-3 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      storageReport.filePercent >= 80
+                        ? 'bg-rose-500'
+                        : storageReport.filePercent >= 50
+                        ? 'bg-amber-500'
+                        : 'bg-sky-500'
+                    }`}
+                    style={{ width: `${Math.max(storageReport.filePercent > 0 ? 1.5 : 0, storageReport.filePercent)}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-[11px] text-slate-500 tabular-nums">
+                  <span>{formatBytes(storageReport.fileUsedBytes)} used</span>
+                  <span>
+                    {formatBytes(Math.max(0, storageReport.fileQuotaBytes - storageReport.fileUsedBytes))} left (
+                    {(100 - storageReport.filePercent).toFixed(2)}%)
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Plan Quota Settings */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">DB Quota (MB)</label>
+              <input
+                type="number"
+                min="10"
+                value={form.supabaseDbQuotaMb ?? 500}
+                onChange={(e) => setForm({ ...form, supabaseDbQuotaMb: Number(e.target.value) || 500 })}
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">Storage Quota (MB)</label>
+              <input
+                type="number"
+                min="10"
+                value={form.supabaseStorageQuotaMb ?? 1024}
+                onChange={(e) => setForm({ ...form, supabaseStorageQuotaMb: Number(e.target.value) || 1024 })}
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums"
+              />
+            </div>
+            {storageReport && (
+              <div className="col-span-2 flex items-end text-xs text-slate-500 pb-1.5">
+                Total records tracked: <strong className="ml-1 tabular-nums">{storageReport.totalRows}</strong>
+                <span className="mx-2">•</span>
+                Local data: <strong className="ml-1 tabular-nums">{formatBytes(storageReport.localBytes)}</strong>
+              </div>
+            )}
           </div>
         </Card>
 

@@ -124,7 +124,13 @@ export function generateChallanPDF(challan: Challan, settings: BusinessSettings,
   return doc.output('blob');
 }
 
-export function generateBillPDF(bill: Bill, settings: BusinessSettings, customer?: Customer): Blob {
+export function generateBillPDF(
+  bill: Bill,
+  settings: BusinessSettings,
+  customer?: Customer,
+  qrDataUrl?: string,
+  qrAmountOverride?: number
+): Blob {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   let y = addBusinessHeader(doc, settings, 'WORK BILL', bill.billNumber);
@@ -212,6 +218,30 @@ export function generateBillPDF(bill: Bill, settings: BusinessSettings, customer
     doc.setFontSize(8.5);
     doc.setTextColor(71, 85, 105);
     doc.text(`Notes: ${bill.notes}`, 14, sy);
+  }
+
+  // Embed amount-locked UPI Payment QR code directly in the Bill PDF
+  if (qrDataUrl && settings.upiId && bill.status !== 'cancelled' && bill.status !== 'paid') {
+    const qrAmt = qrAmountOverride ?? bill.balanceDue;
+    if (qrAmt > 0) {
+      const qrY = Math.min(Math.max(sy + 4, 212), 232);
+      doc.setFillColor(236, 253, 245);
+      doc.setDrawColor(167, 243, 208);
+      doc.roundedRect(14, qrY, 96, 36, 2, 2, 'FD');
+      doc.addImage(qrDataUrl, 'PNG', 17, qrY + 3, 30, 30);
+      doc.setTextColor(6, 95, 70);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.text('SCAN TO PAY (UPI)', 51, qrY + 10);
+      doc.setFontSize(11);
+      doc.setTextColor(15, 23, 42);
+      doc.text(pdfMoney(qrAmt), 51, qrY + 17.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text('Amount pre-filled. Just enter PIN.', 51, qrY + 23.5);
+      doc.text(`UPI: ${settings.upiId}`, 51, qrY + 29);
+    }
   }
 
   if (settings.billFooterNote) {

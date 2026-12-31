@@ -13,6 +13,7 @@ import {
   Menu,
   Mic,
   Moon,
+  PackageCheck,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -31,6 +32,7 @@ interface NavItem {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   adminOnly?: boolean;
+  inventoryGate?: boolean;
 }
 
 const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
@@ -40,6 +42,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard },
       { to: '/voice', label: 'Voice Work Register', icon: Mic },
       { to: '/work', label: 'Work & Jobs', icon: ClipboardList },
+      { to: '/inventory', label: 'Inventory Status', icon: PackageCheck, inventoryGate: true },
     ],
   },
   {
@@ -127,7 +130,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {/* Nav Groups */}
       <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
         {NAV_GROUPS.map((group) => {
-          const items = group.items.filter((i) => !i.adminOnly || isAdmin);
+          const items = group.items.filter((i) => {
+            if (i.adminOnly && !isAdmin) return false;
+            if (i.inventoryGate && !isAdmin && !settings.workerCanManageInventory) return false;
+            return true;
+          });
           if (!items.length) return null;
           return (
             <div key={group.title}>

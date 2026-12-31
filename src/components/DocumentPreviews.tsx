@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Bill, BusinessSettings, Challan, Customer, Payment, PaymentAllocation } from '../types';
 import { formatCurrency, formatDate } from '../lib/utils';
+import { buildUpiPaymentUri, generateUpiQrDataUrl, hasUpiConfigured } from '../lib/upi';
 import { BillStatusBadge } from './ui/Primitives';
 
 export function ChallanPreview({
@@ -103,6 +104,43 @@ export function BillPreview({
   customer?: Customer;
 }) {
   const combinedRemaining = Math.max(0, bill.totalPayable - bill.paidAmount);
+  const [qrMode, setQrMode] = useState<'this_bill' | 'combined'>('this_bill');
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const qrAmount = qrMode === 'combined' && bill.previousBalance > 0 ? combinedRemaining : bill.balanceDue;
+  const showQr =
+    hasUpiConfigured(settings) &&
+    bill.status !== 'cancelled' &&
+    bill.status !== 'paid' &&
+    qrAmount > 0;
+
+  useEffect(() => {
+    if (!showQr || !settings.upiId) {
+      setQrDataUrl('');
+      return;
+    }
+    let mounted = true;
+    void generateUpiQrDataUrl({
+      upiId: settings.upiId,
+      payeeName: settings.upiPayeeName || settings.businessName,
+      amount: qrAmount,
+      note: `${bill.billNumber} - ${bill.customerName}`,
+      width: 200,
+    }).then((url) => {
+      if (mounted) setQrDataUrl(url);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [showQr, settings.upiId, settings.upiPayeeName, settings.businessName, qrAmount, bill.billNumber, bill.customerName]);
+
+  const upiLink = showQr && settings.upiId
+    ? buildUpiPaymentUri({
+        upiId: settings.upiId,
+        payeeName: settings.upiPayeeName || settings.businessName,
+        amount: qrAmount,
+        note: `${bill.billNumber} - ${bill.customerName}`,
+      })
+    : '';
   return (
     <div className="print-area bg-white border border-slate-200 rounded-2xl overflow-hidden max-w-2xl mx-auto shadow-xs">
       <div className="bg-slate-900 text-white px-6 py-5 flex items-start justify-between gap-4">
@@ -242,6 +280,59 @@ export function BillPreview({
             <p className="text-2xl font-extrabold text-slate-900 tabular-nums">{formatCurrency(bill.balanceDue)}</p>
           </div>
         </div>
+
+        {/* Dynamic Amount-Locked UPI QR Code */}
+        {showQr && qrDataUrl && (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 flex flex-col sm:flex-row items-center gap-4">
+            <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-xs shrink-0">
+              <img src={qrDataUrl} alt={`UPI QR for ${formatCurrency(qrAmount)}`} className="w-28 h-28" />
+            </div>
+            <div className="flex-1 text-center sm:text-left space-y-1.5">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                Scan & Pay Exact Bill Amount
+              </p>
+              <p className="text-xl font-black text-slate-900 tabular-nums">{formatCurrency(qrAmount)}</p>
+              <p className="text-[11px] text-slate-600">
+                Amount is pre-filled in GPay / PhonePe / Paytm — just enter your UPI PIN.
+              </p>
+              <p className="text-[11px] font-mono text-slate-500">UPI ID: {settings.upiId}</p>
+              <div className="no-print flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+                {bill.previousBalance > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setQrMode('this_bill')}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-lg border ${
+                        qrMode === 'this_bill'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      This Bill ({formatCurrency(bill.balanceDue)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQrMode('combined')}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-lg border ${
+                        qrMode === 'combined'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      Incl. Prev ({formatCurrency(combinedRemaining)})
+                    </button>
+                  </>
+                )}
+                <a
+                  href={upiLink}
+                  className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                >
+                  Open UPI App
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
 
         {bill.cancelReason && (
           <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800">

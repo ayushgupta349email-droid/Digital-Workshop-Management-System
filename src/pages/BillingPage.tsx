@@ -24,6 +24,7 @@ import {
   todayISO,
 } from '../lib/utils';
 import { generateBillPDF } from '../lib/pdf';
+import { generateUpiQrDataUrl, hasUpiConfigured } from '../lib/upi';
 import { BillPreview } from '../components/DocumentPreviews';
 import { BillStatusBadge, Card, Modal, PageHeader } from '../components/ui/Primitives';
 import type { Bill, BillStatus, Customer, WorkEntry } from '../types';
@@ -199,16 +200,30 @@ export function BillingPage() {
     }
   };
 
-  const handleDownloadPDF = (bill: Bill) => {
+  const buildBillPdfWithQr = async (bill: Bill): Promise<Blob> => {
     const cus = customers.find((c) => c.id === bill.customerId);
-    const blob = generateBillPDF(bill, settings, cus);
+    let qrUrl: string | undefined;
+    if (hasUpiConfigured(settings) && settings.upiId && bill.status !== 'cancelled' && bill.status !== 'paid' && bill.balanceDue > 0) {
+      qrUrl = await generateUpiQrDataUrl({
+        upiId: settings.upiId,
+        payeeName: settings.upiPayeeName || settings.businessName,
+        amount: bill.balanceDue,
+        note: `${bill.billNumber} - ${bill.customerName}`,
+        width: 240,
+      });
+    }
+    return generateBillPDF(bill, settings, cus, qrUrl, bill.balanceDue);
+  };
+
+  const handleDownloadPDF = async (bill: Bill) => {
+    const blob = await buildBillPdfWithQr(bill);
     downloadBlob(blob, `${bill.billNumber}_${bill.customerName.replace(/\s+/g, '_')}.pdf`);
   };
 
   const handleShareWhatsApp = async (bill: Bill) => {
     const cus = customers.find((c) => c.id === bill.customerId);
-    const blob = generateBillPDF(bill, settings, cus);
-    const msg = `Bill ${bill.billNumber} — ${settings.businessName}\nCustomer: ${bill.customerName}\nPeriod: ${formatDate(bill.periodFrom, 'dd MMM')} - ${formatDate(bill.periodTo)}\nCurrent Bill: ${formatCurrency(bill.netAmount)}\nPrevious Balance: ${formatCurrency(bill.previousBalance)}\nTotal Payable: ${formatCurrency(bill.totalPayable)}\nBalance Due (this bill): ${formatCurrency(bill.balanceDue)}`;
+    const blob = await buildBillPdfWithQr(bill);
+    const msg = `Bill ${bill.billNumber} — ${settings.businessName}\nCustomer: ${bill.customerName}\nPeriod: ${formatDate(bill.periodFrom, 'dd MMM')} - ${formatDate(bill.periodTo)}\nCurrent Bill: ${formatCurrency(bill.netAmount)}\nPrevious Balance: ${formatCurrency(bill.previousBalance)}\nTotal Payable: ${formatCurrency(bill.totalPayable)}\nBalance Due (this bill): ${formatCurrency(bill.balanceDue)}${hasUpiConfigured(settings) ? `\nPay via UPI QR attached (${settings.upiId})` : ''}`;
     await shareViaWhatsApp(cus?.phone, msg, blob, `${bill.billNumber}.pdf`);
   };
 
@@ -552,7 +567,7 @@ export function BillingPage() {
                           <button onClick={() => setPreview(b)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600" title="View Bill">
                             <Eye className="w-4 h-4" />
                           </button>
-                          <button onClick={() => handleDownloadPDF(b)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600" title="PDF">
+                          <button onClick={() => void handleDownloadPDF(b)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600" title="PDF">
                             <Download className="w-4 h-4" />
                           </button>
                           <button onClick={() => void handleShareWhatsApp(b)} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-700" title="WhatsApp">
@@ -605,7 +620,7 @@ export function BillingPage() {
                 <button onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold">
                   <Printer className="w-4 h-4" /> Print
                 </button>
-                <button onClick={() => handleDownloadPDF(preview)} className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 text-white px-3.5 py-2 text-xs font-semibold">
+                <button onClick={() => void handleDownloadPDF(preview)} className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 text-white px-3.5 py-2 text-xs font-semibold">
                   <Download className="w-4 h-4" /> PDF
                 </button>
                 <button onClick={() => void handleShareWhatsApp(preview)} className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-3.5 py-2 text-xs font-semibold">
