@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   Mic,
   MicOff,
@@ -8,6 +9,7 @@ import {
   Trash2,
   UserPlus,
   Wallet,
+  Zap,
 } from 'lucide-react';
 import { db } from '../db/database';
 import { createCustomer, createWorkEntries, recordPayment } from '../db/operations';
@@ -19,6 +21,8 @@ import {
 } from '../lib/voiceParser';
 import { formatCurrency, formatDate, todayISO } from '../lib/utils';
 import { Badge, Card, Modal, PageHeader, WorkStatusBadge } from '../components/ui/Primitives';
+import { TapBuilderPanel } from '../components/entry/TapBuilderPanel';
+import { DiaryPhotoScanPanel } from '../components/entry/DiaryPhotoScanPanel';
 import type { Customer, PaymentMode, WorkEntry } from '../types';
 
 type SpeechRecInstance = {
@@ -39,31 +43,40 @@ const LANGUAGES = [
   { code: 'mr-IN', label: 'Marathi (मराठी)' },
 ];
 
+type MainCategory = 'tap' | 'scan' | 'voice_manual';
+
 export function VoiceWorkRegisterPage() {
-  const { currentUser, canAccessFinance, dataVersion, refreshData, toast } = useApp();
+  const { currentUser, isAdmin, dataVersion, refreshData, toast } = useApp();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [recentEntries, setRecentEntries] = useState<WorkEntry[]>([]);
+  const [workDate, setWorkDate] = useState(todayISO());
 
-  const [mode, setMode] = useState<'natural' | 'guided' | 'manual' | 'payment'>('natural');
+  // 3 Work Entry Categories
+  const [category, setCategory] = useState<MainCategory>('tap');
+  // Standalone Voice Payment panel (OUTSIDE the 3 work entry categories!)
+  const [voicePayOpen, setVoicePayOpen] = useState(false);
+
+  // Voice / Manual sub-mode
+  const [voiceMode, setVoiceMode] = useState<'natural' | 'guided' | 'manual'>('natural');
   const [lang, setLang] = useState('en-IN');
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [speechSupported] = useState(
     typeof window !== 'undefined' &&
-      Boolean((window as unknown as Record<string, unknown>).SpeechRecognition || (window as unknown as Record<string, unknown>).webkitSpeechRecognition)
+      Boolean(
+        (window as unknown as Record<string, unknown>).SpeechRecognition ||
+          (window as unknown as Record<string, unknown>).webkitSpeechRecognition
+      )
   );
   const recognitionRef = useRef<SpeechRecInstance | null>(null);
 
-  // Shared draft state for saving work entries
+  // Voice/Manual work draft state
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
-  const [workDate, setWorkDate] = useState(todayISO());
   const [draftItems, setDraftItems] = useState<ParsedWorkItemDraft[]>([
     { itemName: '', quantity: 1, unit: 'pcs' },
   ]);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-
-  // Guided Q&A step state
   const [guidedStep, setGuidedStep] = useState(0);
 
   // Quick-add customer modal
@@ -71,11 +84,12 @@ export function VoiceWorkRegisterPage() {
   const [newCusName, setNewCusName] = useState('');
   const [newCusPhone, setNewCusPhone] = useState('');
 
-  // Voice Payment state
+  // Standalone Voice Payment state
   const [payCustomerId, setPayCustomerId] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState<PaymentMode>('cash');
   const [payNotes, setPayNotes] = useState('');
+  const [payTranscript, setPayTranscript] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -84,10 +98,10 @@ export function VoiceWorkRegisterPage() {
         db.workEntries.toArray(),
       ]);
       setCustomers(c.sort((a, b) => a.name.localeCompare(b.name)));
-      const mine = canAccessFinance ? w : w.filter((x) => x.workerId === currentUser.id);
-      setRecentEntries(mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 10));
+      const mine = isAdmin ? w : w.filter((x) => x.workerId === currentUser.id);
+      setRecentEntries(mine.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 15));
     })();
-  }, [dataVersion, canAccessFinance, currentUser.id]);
+  }, [dataVersion, isAdmin, currentUser.id]);
 
   const stopListening = () => {
     recognitionRef.current?.stop();
@@ -95,18 +109,8 @@ export function VoiceWorkRegisterPage() {
     setListening(false);
   };
 
-  const applyParsedTranscript = (text: string) => {
+  const applyWorkTranscript = (text: string) => {
     if (!text.trim()) return;
-    if (mode === 'payment') {
-      const res = parseNaturalPaymentSpeech(text, customers);
-      if (res.customerId) setPayCustomerId(res.customerId);
-      if (res.amount) setPayAmount(String(res.amount));
-      setPayMode(res.paymentMode);
-      setPayNotes(res.notes || text);
-      toast('Parsed payment speech — please verify & confirm!', 'info');
-      return;
-    }
-
     const res = parseNaturalWorkSpeech(text, customers);
     if (res.customerId) {
       setSelectedCustomerId(res.customerId);
@@ -122,9 +126,19 @@ export function VoiceWorkRegisterPage() {
     }
   };
 
-  const startListening = (onResultOverride?: (text: string) => void) => {
+  const applyPaymentTranscript = (text: string) => {
+    if (!text.trim()) return;
+    const res = parseNaturalPaymentSpeech(text, customers);
+    if (res.customerId) setPayCustomerId(res.customerId);
+    if (res.amount) setPayAmount(String(res.amount));
+    setPayMode(res.paymentMode);
+    setPayNotes(res.notes || text);
+    toast('Parsed payment speech — please verify & confirm!', 'info');
+  };
+
+  const startListening = (target: 'work' | 'payment') => {
     if (!speechSupported) {
-      toast('Voice recognition requires Chrome/Edge on Android or Desktop. Use manual input below.', 'error');
+      toast('Voice recognition requires Chrome/Edge on Android or Desktop.', 'error');
       return;
     }
     const win = window as unknown as Record<string, new () => SpeechRecInstance>;
@@ -143,7 +157,8 @@ export function VoiceWorkRegisterPage() {
         else interim += res[0].transcript;
       }
       const combined = (finalStr + interim).trim();
-      setTranscript(combined);
+      if (target === 'payment') setPayTranscript(combined);
+      else setTranscript(combined);
     };
     rec.onerror = (ev) => {
       toast(`Voice error: ${ev.error}`, 'error');
@@ -151,14 +166,15 @@ export function VoiceWorkRegisterPage() {
     };
     rec.onend = () => {
       setListening(false);
-      const resultText = finalStr.trim() || transcript.trim();
+      const resultText = finalStr.trim();
       if (resultText) {
-        if (onResultOverride) onResultOverride(resultText);
-        else applyParsedTranscript(resultText);
+        if (target === 'payment') applyPaymentTranscript(resultText);
+        else applyWorkTranscript(resultText);
       }
     };
     recognitionRef.current = rec;
-    setTranscript('');
+    if (target === 'payment') setPayTranscript('');
+    else setTranscript('');
     setListening(true);
     rec.start();
   };
@@ -176,7 +192,6 @@ export function VoiceWorkRegisterPage() {
     }
     setSaving(true);
     try {
-      // Auto-add completely new item names to directory? Keep clean — only create if user wants, or store name.
       await createWorkEntries(
         valid.map((item) => ({
           customerId: selectedCustomerId,
@@ -187,7 +202,7 @@ export function VoiceWorkRegisterPage() {
           amount: item.amount !== undefined && !Number.isNaN(item.amount) ? Number(item.amount) : undefined,
           description: item.description || notes || undefined,
           workDate,
-          recordedVia: mode === 'natural' ? 'voice_natural' : mode === 'guided' ? 'voice_guided' : 'manual',
+          recordedVia: voiceMode === 'natural' ? 'voice_natural' : voiceMode === 'guided' ? 'voice_guided' : 'manual',
           voiceTranscript: transcript || undefined,
         })),
         currentUser
@@ -241,7 +256,8 @@ export function VoiceWorkRegisterPage() {
       toast(`Receipt ${payment.receiptNumber} recorded (${formatCurrency(payment.amount)})`, 'success');
       setPayAmount('');
       setPayNotes('');
-      setTranscript('');
+      setPayTranscript('');
+      setVoicePayOpen(false);
       refreshData();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to record payment', 'error');
@@ -264,309 +280,365 @@ export function VoiceWorkRegisterPage() {
   };
 
   const GUIDED_STEPS = [
-    { title: '1. Customer Name', hint: 'Speak or pick the customer/company name' },
-    { title: '2. Item / Service', hint: 'Speak or select hydraulic pipe, fitting, repair, etc.' },
+    { title: '1. Customer Name', hint: 'Select the customer / business name' },
+    { title: '2. Work Description', hint: 'Type or speak exact item/service done' },
     { title: '3. Quantity & Unit', hint: 'How many pieces/jobs?' },
-    { title: '4. Rate (Optional)', hint: 'Leave blank if rate will be added later from office' },
-    { title: '5. Confirm & Save', hint: 'Review the details and save' },
+    { title: '4. Rate (Optional)', hint: 'Leave blank if priced later from office' },
+    { title: '5. Confirm & Save', hint: 'Review details and save' },
   ];
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Voice Work Register"
-        subtitle="Record workshop jobs once — works offline, supports multiple items, and links directly to billing."
+        title="Work Entry Hub"
+        subtitle="Record jobs fast via Tap Builder, Diary Photo Scan, or Voice / Manual — all flow straight into billing."
         actions={
-          <select
-            value={lang}
-            onChange={(e) => setLang(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.label}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={workDate}
+              onChange={(e) => setWorkDate(e.target.value)}
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold"
+              aria-label="Work Date"
+            />
+            <select
+              value={lang}
+              onChange={(e) => setLang(e.target.value)}
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold"
+              aria-label="Voice Language"
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+
+            {/* STANDALONE VOICE PAYMENT BUTTON — OUTSIDE the 3 Work Entry Categories */}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setVoicePayOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold border transition-all ${
+                  voicePayOpen
+                    ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700'
+                }`}
+              >
+                <Wallet className="w-4 h-4" /> Voice Payment
+              </button>
+            )}
+          </div>
         }
       />
 
-      {/* Mode Switcher */}
-      <div className="flex flex-wrap gap-2">
-        {[
-          { key: 'natural', label: 'Natural Voice', icon: Mic },
-          { key: 'guided', label: 'Guided Q&A', icon: Sparkles },
-          { key: 'manual', label: 'Manual Entry', icon: Plus },
-          ...(canAccessFinance ? [{ key: 'payment', label: 'Voice Payment', icon: Wallet }] : []),
-        ].map((m) => {
-          const Icon = m.icon;
-          const active = mode === m.key;
-          return (
+      {/* STANDALONE VOICE PAYMENT PANEL (Outside the 3 Work Categories!) */}
+      {isAdmin && voicePayOpen && (
+        <Card className="p-5 border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-bold text-slate-900 dark:text-white text-sm flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-emerald-600" /> Quick Voice Payment (Admin)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Example: &ldquo;Rahul Traders se aaj 3000 rupaye cash mile&rdquo;
+              </p>
+            </div>
             <button
-              key={m.key}
-              onClick={() => {
-                setMode(m.key as typeof mode);
-                setTranscript('');
-              }}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all border ${
-                active
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              type="button"
+              onClick={() => (listening ? stopListening() : startListening('payment'))}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+                listening
+                  ? 'bg-red-500 text-white voice-pulse'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              {m.label}
+              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              {listening ? 'Stop Mic' : 'Speak Payment'}
+            </button>
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              value={payTranscript}
+              onChange={(e) => setPayTranscript(e.target.value)}
+              placeholder='Or type: "Rahul Traders se 3000 cash mile"'
+              className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => applyPaymentTranscript(payTranscript)}
+              className="rounded-xl bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 px-4 py-2 text-xs font-bold"
+            >
+              Parse
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveVoicePayment} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Customer *</label>
+              <select
+                required
+                value={payCustomerId}
+                onChange={(e) => setPayCustomerId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                <option value="">Select customer...</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Amount (₹) *</label>
+              <input
+                type="number"
+                required
+                min="1"
+                step="0.01"
+                value={payAmount}
+                onChange={(e) => setPayAmount(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Mode</label>
+              <select
+                value={payMode}
+                onChange={(e) => setPayMode(e.target.value as PaymentMode)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="bank_transfer">Bank Transfer</option>
+                <option value="cheque">Cheque</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <button
+              type="submit"
+              className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 inline-flex items-center justify-center gap-1.5"
+            >
+              <CheckCircle2 className="w-4 h-4" /> Save Receipt
+            </button>
+          </form>
+        </Card>
+      )}
+
+      {/* THE 3 WORK ENTRY CATEGORY TABS */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {[
+          { key: 'tap' as MainCategory, label: 'Tap Builder', sub: 'Fast chips • Zero typos • Offline', icon: Zap },
+          { key: 'scan' as MainCategory, label: 'Scan Diary Photo', sub: 'AI reads handwritten copy page', icon: Camera },
+          { key: 'voice_manual' as MainCategory, label: 'Voice / Manual', sub: 'Natural, Guided & plain form', icon: Mic },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = category === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setCategory(tab.key)}
+              className={`text-left rounded-2xl p-4 border-2 transition-all flex items-center gap-3 ${
+                active
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500/15 dark:border-amber-500 shadow-sm'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:border-slate-300'
+              }`}
+            >
+              <div
+                className={`p-2.5 rounded-xl shrink-0 ${
+                  active ? 'bg-amber-500 text-slate-950' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-extrabold text-sm">{tab.label}</p>
+                <p className={`text-[11px] truncate ${active ? 'text-slate-300 dark:text-amber-200' : 'text-slate-500'}`}>
+                  {tab.sub}
+                </p>
+              </div>
             </button>
           );
         })}
       </div>
 
-      {/* NATURAL VOICE MIC HERO */}
-      {(mode === 'natural' || mode === 'payment') && (
-        <Card className="p-6 text-center bg-gradient-to-b from-slate-900 to-slate-800 text-white border-0">
-          <p className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-            {mode === 'payment' ? 'Voice Payment Recording' : 'Tap Mic & Speak Naturally'}
-          </p>
-          <p className="text-sm text-slate-300 mt-1 max-w-lg mx-auto">
-            {mode === 'payment'
-              ? 'Example: "Rahul Traders se aaj 3000 rupaye cash mile"'
-              : 'Example: "Rahul Traders ke liye 2 hydraulic pipe aur 3 hydraulic fitting 1500 rupaye"'}
-          </p>
-
-          <button
-            type="button"
-            onClick={() => (listening ? stopListening() : startListening())}
-            className={`mt-5 w-20 h-20 rounded-full inline-flex items-center justify-center transition-transform active:scale-95 ${
-              listening
-                ? 'bg-red-500 hover:bg-red-600 voice-pulse'
-                : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-            }`}
-            aria-label={listening ? 'Stop recording' : 'Start recording'}
-          >
-            {listening ? <MicOff className="w-8 h-8 text-white" /> : <Mic className="w-8 h-8" />}
-          </button>
-
-          <p className="mt-3 text-xs text-slate-300">
-            {listening
-              ? 'Listening... tap to stop'
-              : speechSupported
-              ? 'Ready to listen'
-              : 'Speech API unavailable in this browser — type or paste phrase below'}
-          </p>
-
-          {/* Editable transcript box + Demo parse button */}
-          <div className="mt-4 max-w-xl mx-auto flex gap-2">
-            <input
-              type="text"
-              value={transcript}
-              onChange={(e) => setTranscript(e.target.value)}
-              placeholder={
-                mode === 'payment'
-                  ? 'Or type: Rahul Traders se 3000 cash mile'
-                  : 'Or type: Rahul Traders ke liye 2 hydraulic pipe aur 3 fitting'
-              }
-              className="flex-1 rounded-xl bg-slate-950/70 border border-slate-700 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
-            />
-            <button
-              type="button"
-              onClick={() => applyParsedTranscript(transcript)}
-              className="rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2 text-xs font-bold text-white border border-white/15 shrink-0"
-            >
-              Parse
-            </button>
-          </div>
-          {!speechSupported && (
-            <button
-              type="button"
-              onClick={() => {
-                const sample =
-                  mode === 'payment'
-                    ? 'Rahul Traders se aaj 3000 rupaye cash mile'
-                    : 'Rahul Traders ke liye 2 hydraulic pipe aur 3 hydraulic fitting 1500 rupaye';
-                setTranscript(sample);
-                applyParsedTranscript(sample);
-              }}
-              className="mt-2 text-xs text-amber-300 underline"
-            >
-              Try sample phrase
-            </button>
-          )}
-        </Card>
+      {/* CATEGORY 1: TAP BUILDER */}
+      {category === 'tap' && (
+        <TapBuilderPanel
+          customers={customers}
+          recentEntries={recentEntries}
+          workDate={workDate}
+          onSaved={refreshData}
+        />
       )}
 
-      {/* VOICE PAYMENT FORM */}
-      {mode === 'payment' && canAccessFinance ? (
-        <Card className="p-5 max-w-2xl">
-          <h2 className="font-bold text-slate-900 mb-4">Confirm & Save Voice Payment</h2>
-          <form onSubmit={handleSaveVoicePayment} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Customer *</label>
+      {/* CATEGORY 2: SCAN DIARY PHOTO */}
+      {category === 'scan' && (
+        <DiaryPhotoScanPanel
+          customers={customers}
+          workDate={workDate}
+          onSaved={refreshData}
+        />
+      )}
+
+      {/* CATEGORY 3: VOICE / MANUAL (Current system kept intact!) */}
+      {category === 'voice_manual' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap gap-2">
+            {[
+              { key: 'natural', label: 'Natural Voice', icon: Mic },
+              { key: 'guided', label: 'Guided Q&A', icon: Sparkles },
+              { key: 'manual', label: 'Manual Entry', icon: Plus },
+            ].map((m) => {
+              const Icon = m.icon;
+              const active = voiceMode === m.key;
+              return (
+                <button
+                  key={m.key}
+                  onClick={() => {
+                    setVoiceMode(m.key as typeof voiceMode);
+                    setTranscript('');
+                  }}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold border transition-all ${
+                    active
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500 dark:text-slate-950'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" /> {m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {voiceMode === 'natural' && (
+            <Card className="p-6 text-center bg-gradient-to-b from-slate-900 to-slate-800 text-white border-0">
+              <p className="text-xs font-semibold uppercase tracking-wider text-amber-400">
+                Tap Mic & Speak Naturally
+              </p>
+              <p className="text-sm text-slate-300 mt-1 max-w-lg mx-auto">
+                Example: &ldquo;Rahul Traders ke liye 2 hydraulic pipe aur 3 hydraulic fitting 1500 rupaye&rdquo;
+              </p>
+
+              <button
+                type="button"
+                onClick={() => (listening ? stopListening() : startListening('work'))}
+                className={`mt-5 w-20 h-20 rounded-full inline-flex items-center justify-center transition-transform active:scale-95 ${
+                  listening
+                    ? 'bg-red-500 hover:bg-red-600 voice-pulse'
+                    : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                }`}
+              >
+                {listening ? <MicOff className="w-8 h-8 text-white" /> : <Mic className="w-8 h-8" />}
+              </button>
+
+              <div className="mt-4 max-w-xl mx-auto flex gap-2">
+                <input
+                  type="text"
+                  value={transcript}
+                  onChange={(e) => setTranscript(e.target.value)}
+                  placeholder="Or type phrase here..."
+                  className="flex-1 rounded-xl bg-slate-950/70 border border-slate-700 px-3.5 py-2 text-sm text-white placeholder:text-slate-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => applyWorkTranscript(transcript)}
+                  className="rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2 text-xs font-bold text-white border border-white/15 shrink-0"
+                >
+                  Parse
+                </button>
+              </div>
+            </Card>
+          )}
+
+          <Card className="p-5">
+            {voiceMode === 'guided' && (
+              <div className="mb-5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase text-sky-700 dark:text-sky-300">
+                    Guided Step {guidedStep + 1} of {GUIDED_STEPS.length}
+                  </p>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">{GUIDED_STEPS[guidedStep].title}</h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{GUIDED_STEPS[guidedStep].hint}</p>
+                </div>
+                <div className="flex gap-2">
+                  {guidedStep > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setGuidedStep((s) => s - 1)}
+                      className="rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-xs font-semibold"
+                    >
+                      Back
+                    </button>
+                  )}
+                  {guidedStep < GUIDED_STEPS.length - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setGuidedStep((s) => s + 1)}
+                      className="rounded-lg bg-sky-600 text-white px-3.5 py-1.5 text-xs font-semibold"
+                    >
+                      Next Step
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveWork} className="space-y-5">
+              <div className="flex gap-2">
                 <select
                   required
-                  value={payCustomerId}
-                  onChange={(e) => setPayCustomerId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+                  value={selectedCustomerId}
+                  onChange={(e) => setSelectedCustomerId(e.target.value)}
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
                 >
                   <option value="">Select customer...</option>
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name}
+                      {c.name} ({c.customerCode})
                     </option>
                   ))}
                 </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Amount Received (₹) *</label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  step="0.01"
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm tabular-nums"
-                  placeholder="3000"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
-                <select
-                  value={payMode}
-                  onChange={(e) => setPayMode(e.target.value as PaymentMode)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
-                >
-                  <option value="cash">Cash</option>
-                  <option value="upi">UPI</option>
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="cheque">Cheque</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Notes</label>
-                <input
-                  type="text"
-                  value={payNotes}
-                  onChange={(e) => setPayNotes(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
-                  placeholder="Allocated to oldest bill automatically (FIFO)"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-5 py-2.5 inline-flex items-center gap-2"
-            >
-              <CheckCircle2 className="w-4 h-4" /> Confirm & Generate Receipt
-            </button>
-          </form>
-        </Card>
-      ) : (
-        /* GUIDED Q&A OR NATURAL/MANUAL WORK FORM */
-        <Card className="p-5">
-          {mode === 'guided' && (
-            <div className="mb-5 rounded-xl bg-sky-50 border border-sky-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold uppercase text-sky-700">
-                  Guided Step {guidedStep + 1} of {GUIDED_STEPS.length}
-                </p>
-                <h3 className="text-base font-bold text-slate-900">{GUIDED_STEPS[guidedStep].title}</h3>
-                <p className="text-xs text-slate-600">{GUIDED_STEPS[guidedStep].hint}</p>
-              </div>
-              <div className="flex gap-2">
-                {guidedStep > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setGuidedStep((s) => s - 1)}
-                    className="rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-xs font-semibold"
-                  >
-                    Back
-                  </button>
-                )}
-                {guidedStep < GUIDED_STEPS.length - 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setGuidedStep((s) => s + 1)}
-                    className="rounded-lg bg-sky-600 text-white px-3.5 py-1.5 text-xs font-semibold"
-                  >
-                    Next Step
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          <form onSubmit={handleSaveWork} className="space-y-5">
-            {/* Customer & Date */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Customer / Business *</label>
-                <div className="flex gap-2">
-                  <select
-                    required
-                    value={selectedCustomerId}
-                    onChange={(e) => setSelectedCustomerId(e.target.value)}
-                    className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-                  >
-                    <option value="">Select customer...</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.customerCode})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setQuickCusOpen(true)}
-                    className="rounded-xl border border-slate-300 hover:bg-slate-50 px-3 py-2 text-xs font-semibold inline-flex items-center gap-1 shrink-0"
-                    title="Quick-create customer"
-                  >
-                    <UserPlus className="w-4 h-4" /> New
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Work Date</label>
-                <input
-                  type="date"
-                  value={workDate}
-                  onChange={(e) => setWorkDate(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
-                />
-              </div>
-            </div>
-
-            {/* Multiple Items List */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
-                  Work Items ({draftItems.length})
-                </label>
                 <button
                   type="button"
-                  onClick={() => setDraftItems((p) => [...p, { itemName: '', quantity: 1, unit: 'pcs' }])}
-                  className="text-xs font-semibold text-amber-600 hover:text-amber-700 inline-flex items-center gap-1"
+                  onClick={() => setQuickCusOpen(true)}
+                  className="rounded-xl border border-slate-300 hover:bg-slate-50 px-3 py-2 text-xs font-semibold inline-flex items-center gap-1 shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Add Another Item
+                  <UserPlus className="w-4 h-4" /> New
                 </button>
               </div>
 
               <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    Work Items ({draftItems.length})
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setDraftItems((p) => [...p, { itemName: '', quantity: 1, unit: 'pcs' }])}
+                    className="text-xs font-semibold text-amber-600 inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Another Item
+                  </button>
+                </div>
+
                 {draftItems.map((row, idx) => (
                   <div
                     key={idx}
                     className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 grid grid-cols-12 gap-2.5 items-end"
                   >
                     <div className="col-span-12 sm:col-span-4">
-                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                        Work / Item Description (as spoken or written) *
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Work / Item Description *
                       </label>
                       <input
                         value={row.itemName}
                         onChange={(e) => updateDraft(idx, { itemName: e.target.value })}
                         placeholder="Speak or type exact work done..."
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                       />
                     </div>
                     <div className="col-span-4 sm:col-span-2">
@@ -597,7 +669,7 @@ export function VoiceWorkRegisterPage() {
                       </select>
                     </div>
                     <div className="col-span-4 sm:col-span-2">
-                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Rate (Optional)</label>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Rate (Opt)</label>
                       <input
                         type="number"
                         min="0"
@@ -621,7 +693,7 @@ export function VoiceWorkRegisterPage() {
                         <button
                           type="button"
                           onClick={() => setDraftItems((p) => p.filter((_, i) => i !== idx))}
-                          className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          className="p-2 text-slate-400 hover:text-rose-600"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -630,39 +702,36 @@ export function VoiceWorkRegisterPage() {
                   </div>
                 ))}
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Notes / Special Instructions (Optional)</label>
               <input
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Machine number, urgent delivery note, pipe size..."
+                placeholder="Notes / special instructions (optional)"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
-            </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-              <p className="text-xs text-slate-500">
-                Recorded by <strong>{currentUser.fullName}</strong> • Saved as <strong>Unbilled</strong>
-              </p>
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold text-sm px-6 py-2.5 inline-flex items-center gap-2"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Save {draftItems.length} Entry(s)
-              </button>
-            </div>
-          </form>
-        </Card>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <p className="text-xs text-slate-500">
+                  Recorded by <strong>{currentUser.fullName}</strong> • Saved as <strong>Unbilled</strong>
+                </p>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-xl bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 font-semibold text-sm px-6 py-2.5 inline-flex items-center gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4" /> Save {draftItems.length} Entry(s)
+                </button>
+              </div>
+            </form>
+          </Card>
+        </div>
       )}
 
       {/* Recent Entries */}
       <Card className="overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h2 className="font-bold text-slate-900 text-sm">Recent Recorded Entries</h2>
+        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+          <h2 className="font-bold text-slate-900 dark:text-white text-sm">Recent Recorded Entries</h2>
           <Badge variant="slate">{recentEntries.length} latest</Badge>
         </div>
         <div className="overflow-x-auto">
@@ -679,12 +748,12 @@ export function VoiceWorkRegisterPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {recentEntries.map((w) => (
-                <tr key={w.id} className="hover:bg-slate-50/60">
+              {recentEntries.slice(0, 10).map((w) => (
+                <tr key={w.id}>
                   <td className="px-4 py-2.5 font-mono text-xs text-slate-500">{w.workCode}</td>
-                  <td className="px-4 py-2.5 text-xs text-slate-600 whitespace-nowrap">{formatDate(w.workDate)}</td>
+                  <td className="px-4 py-2.5 text-xs whitespace-nowrap">{formatDate(w.workDate)}</td>
                   <td className="px-4 py-2.5 font-medium text-slate-900">{w.customerName}</td>
-                  <td className="px-4 py-2.5 text-slate-700">{w.itemName}</td>
+                  <td className="px-4 py-2.5 text-slate-700 font-mono text-xs">{w.itemName}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
                     {w.quantity} {w.unit}
                   </td>
@@ -704,28 +773,21 @@ export function VoiceWorkRegisterPage() {
       {/* Quick Create Customer Modal */}
       <Modal open={quickCusOpen} onClose={() => setQuickCusOpen(false)} title="Quick Add Customer" size="md">
         <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Business / Person Name *</label>
-            <input
-              type="text"
-              value={newCusName}
-              onChange={(e) => setNewCusName(e.target.value)}
-              placeholder="e.g. Mahesh Hydraulics"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Phone (Optional)</label>
-            <input
-              type="tel"
-              value={newCusPhone}
-              onChange={(e) => setNewCusPhone(e.target.value)}
-              placeholder="98250 00000"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
+          <input
+            value={newCusName}
+            onChange={(e) => setNewCusName(e.target.value)}
+            placeholder="Business / Person Name *"
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+          />
+          <input
+            type="tel"
+            value={newCusPhone}
+            onChange={(e) => setNewCusPhone(e.target.value)}
+            placeholder="Phone (Optional)"
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+          />
           <div className="flex justify-end gap-2">
-            <button onClick={() => setQuickCusOpen(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium">
+            <button onClick={() => setQuickCusOpen(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm">
               Cancel
             </button>
             <button

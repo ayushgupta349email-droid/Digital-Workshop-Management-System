@@ -40,7 +40,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     title: 'Daily Operations',
     items: [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-      { to: '/voice', label: 'Voice Work Register', icon: Mic },
+      { to: '/voice', label: 'Work Entry Hub', icon: Mic },
       { to: '/work', label: 'Work & Jobs', icon: ClipboardList },
       { to: '/inventory', label: 'Inventory Status', icon: PackageCheck, inventoryGate: true },
     ],
