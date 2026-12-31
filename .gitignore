@@ -5,6 +5,7 @@ dev-dist
 .env.local
 .env.*.local
 tsconfig.tsbuildinfo
+1 Click Git Push.bat
 *.log
 .DS_Store
 .vercel
