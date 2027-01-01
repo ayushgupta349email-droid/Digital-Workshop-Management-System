@@ -78,6 +78,19 @@ export class WorkshopDatabase extends Dexie {
 
 export const db = new WorkshopDatabase();
 
+export const DEFAULT_WORKER_PERMISSIONS = {
+  recordWork: true,
+  viewAllWork: false,
+  viewCustomers: true,
+  manageInventory: false,
+  createChallans: false,
+  viewBilling: false,
+  recordPayments: false,
+  viewLedger: false,
+  viewReports: false,
+  viewAudit: false,
+};
+
 export const DEFAULT_SETTINGS: BusinessSettings = {
   id: 1,
   businessName: 'Ayush Enterprise',
@@ -103,6 +116,7 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   receiptFooterNote: 'Payment received with thanks. Retain this receipt for your records.',
   financialYearStartMonth: 4,
   workerCanManageInventory: false,
+  workerPermissions: { ...DEFAULT_WORKER_PERMISSIONS },
   upiId: '',
   upiPayeeName: 'Ayush Enterprise',
   supabaseDbQuotaMb: 500,

@@ -1,10 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { db, DEFAULT_SETTINGS } from '../db/database';
+import { db, DEFAULT_SETTINGS, DEFAULT_WORKER_PERMISSIONS } from '../db/database';
 import { initializeDatabase } from '../db/seed';
 import { refreshBillDerivedStatuses, syncPendingQueue, updateBusinessSettings } from '../db/operations';
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
 import { hashPortalPassword, verifyPortalPassword } from '../lib/security';
-import type { BusinessSettings, UserProfile } from '../types';
+import type { BusinessSettings, UserProfile, WorkerPermissions } from '../types';
 
 export interface ToastMessage {
   id: string;
@@ -40,6 +40,8 @@ interface AppContextValue {
   triggerSync: () => Promise<void>;
   toast: (text: string, type?: ToastMessage['type']) => void;
   isAdmin: boolean;
+  workerPerms: WorkerPermissions;
+  hasPermission: (perm: keyof WorkerPermissions) => boolean;
   canAccessFinance: boolean;
   isAdminOrOwner: boolean;
   isOwner: boolean;
@@ -319,6 +321,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const isAdmin = activePortal === 'admin' || currentUser.role === 'admin';
+  const workerPerms: WorkerPermissions = {
+    ...DEFAULT_WORKER_PERMISSIONS,
+    ...(settings.workerPermissions ?? {}),
+    manageInventory: Boolean(
+      settings.workerPermissions?.manageInventory ?? settings.workerCanManageInventory ?? false
+    ),
+  };
+  const hasPermission = useCallback(
+    (perm: keyof WorkerPermissions) => (isAdmin ? true : Boolean(workerPerms[perm])),
+    [isAdmin, workerPerms]
+  );
 
   return (
     <AppContext.Provider
@@ -347,7 +360,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         triggerSync,
         toast,
         isAdmin,
-        canAccessFinance: isAdmin,
+        workerPerms,
+        hasPermission,
+        canAccessFinance: isAdmin || workerPerms.viewBilling || workerPerms.recordPayments || workerPerms.viewLedger,
         isAdminOrOwner: isAdmin,
         isOwner: isAdmin,
       }}

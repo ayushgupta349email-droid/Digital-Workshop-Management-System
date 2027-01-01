@@ -27,12 +27,14 @@ import {
 import { useApp } from '../context/AppContext';
 import { cn } from '../lib/utils';
 
+import type { WorkerPermissions } from '../types';
+
 interface NavItem {
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   adminOnly?: boolean;
-  inventoryGate?: boolean;
+  perm?: keyof WorkerPermissions;
 }
 
 const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
@@ -40,27 +42,27 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     title: 'Daily Operations',
     items: [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-      { to: '/voice', label: 'Work Entry Hub', icon: Mic },
+      { to: '/voice', label: 'Work Entry Hub', icon: Mic, perm: 'recordWork' },
       { to: '/work', label: 'Work & Jobs', icon: ClipboardList },
-      { to: '/inventory', label: 'Inventory Status', icon: PackageCheck, inventoryGate: true },
+      { to: '/inventory', label: 'Inventory Status', icon: PackageCheck, perm: 'manageInventory' },
     ],
   },
   {
     title: 'Office & Billing',
     items: [
-      { to: '/customers', label: 'Customers', icon: Users },
-      { to: '/challans', label: 'Work Challans', icon: FileCheck2, adminOnly: true },
-      { to: '/billing', label: 'Weekly Billing', icon: FileSpreadsheet, adminOnly: true },
-      { to: '/payments', label: 'Payments & Receipts', icon: Wallet, adminOnly: true },
-      { to: '/ledger', label: 'Ledger & Dues', icon: BookOpen, adminOnly: true },
+      { to: '/customers', label: 'Customers', icon: Users, perm: 'viewCustomers' },
+      { to: '/challans', label: 'Work Challans', icon: FileCheck2, perm: 'createChallans' },
+      { to: '/billing', label: 'Weekly Billing', icon: FileSpreadsheet, perm: 'viewBilling' },
+      { to: '/payments', label: 'Payments & Receipts', icon: Wallet, perm: 'recordPayments' },
+      { to: '/ledger', label: 'Ledger & Dues', icon: BookOpen, perm: 'viewLedger' },
     ],
   },
   {
     title: 'Reports & Admin',
     items: [
-      { to: '/reports', label: 'Reports & Exports', icon: BarChart3, adminOnly: true },
+      { to: '/reports', label: 'Reports & Exports', icon: BarChart3, perm: 'viewReports' },
       { to: '/users', label: 'Workers & Password', icon: ShieldCheck, adminOnly: true },
-      { to: '/audit', label: 'Audit & History', icon: History, adminOnly: true },
+      { to: '/audit', label: 'Audit & History', icon: History, perm: 'viewAudit' },
       { to: '/settings', label: 'Business Settings', icon: Settings, adminOnly: true },
     ],
   },
@@ -72,6 +74,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     currentUser,
     users,
     isAdmin,
+    hasPermission,
     theme,
     toggleTheme,
     lockPortal,
@@ -134,7 +137,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {NAV_GROUPS.map((group) => {
           const items = group.items.filter((i) => {
             if (i.adminOnly && !isAdmin) return false;
-            if (i.inventoryGate && !isAdmin && !settings.workerCanManageInventory) return false;
+            if (i.perm && !hasPermission(i.perm)) return false;
             return true;
           });
           if (!items.length) return null;

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, KeyRound, Plus, ShieldCheck, Smartphone } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Eye, EyeOff, KeyRound, Plus, Settings, ShieldCheck, Smartphone } from 'lucide-react';
 import { db } from '../db/database';
 import { useApp } from '../context/AppContext';
 import { formatDateTime, nowISO, uid } from '../lib/utils';
@@ -91,18 +92,6 @@ export function UsersPage() {
     setDevForm({ userId: '', deviceName: '', platform: 'Android PWA' });
     refreshData();
   };
-
-  const MATRIX = [
-    ['Record Work (Voice / Guided / Manual)', true, true],
-    ['View Own Recorded Work Entries', true, true],
-    ['View Active Customer Names', true, true],
-    ['Full Customer Profiles & Opening Balances', true, false],
-    ['Work Challans & Weekly Billing', true, false],
-    ['Payments, Receipts & Reversals', true, false],
-    ['Customer Ledger, Dues & Ageing', true, false],
-    ['Reports & Excel / CSV / PDF Exports', true, false],
-    ['Manage Workers, Devices & Portal Passwords', true, false],
-  ];
 
   return (
     <div className="space-y-6">
@@ -275,35 +264,23 @@ export function UsersPage() {
         </Card>
       </div>
 
-      {/* 2-Portal Permission Matrix */}
-      <Card className="overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 font-bold text-sm text-slate-900 dark:text-white">
-          2-Portal Access Permission Matrix
+      {/* Pointer to editable Permission Matrix moved into Business Settings */}
+      <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <Settings className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+          <div>
+            <p className="font-bold text-sm text-slate-900 dark:text-white">2-Portal Access Permission Matrix</p>
+            <p className="text-xs text-slate-500">
+              Permissions are now <strong>fully editable</strong> and protected inside Business Settings.
+            </p>
+          </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 dark:bg-slate-800/70 text-xs uppercase text-slate-500 dark:text-slate-400">
-              <tr>
-                <th className="px-4 py-2.5 text-left">Capability</th>
-                <th className="px-4 py-2.5 text-center">Office / Admin Portal</th>
-                <th className="px-4 py-2.5 text-center">Workshop Worker Portal</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {MATRIX.map((row) => (
-                <tr key={String(row[0])}>
-                  <td className="px-4 py-2.5 font-medium text-slate-800 dark:text-slate-200">{row[0]}</td>
-                  <td className="px-4 py-2.5 text-center">
-                    {row[1] ? <span className="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> : <span className="text-slate-300 dark:text-slate-600">—</span>}
-                  </td>
-                  <td className="px-4 py-2.5 text-center">
-                    {row[2] ? <span className="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> : <span className="text-slate-300 dark:text-slate-600">—</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Link
+          to="/settings"
+          className="rounded-xl bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-bold px-4 py-2"
+        >
+          Edit in Settings →
+        </Link>
       </Card>
 
       <Modal open={openAdd} onClose={() => setOpenAdd(false)} title="Add Worker / Admin" size="md">

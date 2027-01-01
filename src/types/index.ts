@@ -32,6 +32,19 @@ export interface UserProfile {
   createdAt: string;
 }
 
+export interface WorkerPermissions {
+  recordWork: boolean;
+  viewAllWork: boolean;
+  viewCustomers: boolean;
+  manageInventory: boolean;
+  createChallans: boolean;
+  viewBilling: boolean;
+  recordPayments: boolean;
+  viewLedger: boolean;
+  viewReports: boolean;
+  viewAudit: boolean;
+}
+
 export interface BusinessSettings {
   id: number;
   businessName: string;
@@ -63,6 +76,7 @@ export interface BusinessSettings {
   settingsRecoveryPasswordHash?: string;
   settingsRecoveryPasswordUpdatedAt?: string;
   workerCanManageInventory?: boolean;
+  workerPermissions?: WorkerPermissions;
   upiId?: string;
   upiPayeeName?: string;
   supabaseDbQuotaMb?: number;

@@ -19,7 +19,7 @@ import { AuditPage } from './pages/AuditPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 function AppRoutes() {
-  const { ready, activePortal, isAdmin, settings } = useApp();
+  const { ready, activePortal, isAdmin, hasPermission } = useApp();
 
   if (!ready) {
     return (
@@ -40,22 +40,19 @@ function AppRoutes() {
     <Layout>
       <Routes>
         <Route path="/" element={<DashboardPage />} />
-        <Route path="/voice" element={<VoiceWorkRegisterPage />} />
+        <Route path="/voice" element={hasPermission('recordWork') ? <VoiceWorkRegisterPage /> : <Navigate to="/" replace />} />
         <Route path="/work" element={<WorkPage />} />
-        <Route path="/customers" element={<CustomersPage />} />
-        <Route path="/customers/:id" element={<CustomerDetailPage />} />
-        <Route
-          path="/inventory"
-          element={isAdmin || settings.workerCanManageInventory ? <InventoryPage /> : <Navigate to="/" replace />}
-        />
+        <Route path="/customers" element={hasPermission('viewCustomers') ? <CustomersPage /> : <Navigate to="/" replace />} />
+        <Route path="/customers/:id" element={hasPermission('viewCustomers') ? <CustomerDetailPage /> : <Navigate to="/" replace />} />
+        <Route path="/inventory" element={hasPermission('manageInventory') ? <InventoryPage /> : <Navigate to="/" replace />} />
 
-        {/* Office / Admin Portal Only */}
-        <Route path="/challans" element={isAdmin ? <ChallansPage /> : <Navigate to="/" replace />} />
-        <Route path="/billing" element={isAdmin ? <BillingPage /> : <Navigate to="/" replace />} />
-        <Route path="/payments" element={isAdmin ? <PaymentsPage /> : <Navigate to="/" replace />} />
-        <Route path="/ledger" element={isAdmin ? <LedgerPage /> : <Navigate to="/" replace />} />
-        <Route path="/reports" element={isAdmin ? <ReportsPage /> : <Navigate to="/" replace />} />
-        <Route path="/audit" element={isAdmin ? <AuditPage /> : <Navigate to="/" replace />} />
+        {/* Live Permission-Controlled Routes (Admin always has full access) */}
+        <Route path="/challans" element={hasPermission('createChallans') ? <ChallansPage /> : <Navigate to="/" replace />} />
+        <Route path="/billing" element={hasPermission('viewBilling') ? <BillingPage /> : <Navigate to="/" replace />} />
+        <Route path="/payments" element={hasPermission('recordPayments') ? <PaymentsPage /> : <Navigate to="/" replace />} />
+        <Route path="/ledger" element={hasPermission('viewLedger') ? <LedgerPage /> : <Navigate to="/" replace />} />
+        <Route path="/reports" element={hasPermission('viewReports') ? <ReportsPage /> : <Navigate to="/" replace />} />
+        <Route path="/audit" element={hasPermission('viewAudit') ? <AuditPage /> : <Navigate to="/" replace />} />
         <Route path="/users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
         <Route path="/settings" element={isAdmin ? <SettingsPage /> : <Navigate to="/" replace />} />
 

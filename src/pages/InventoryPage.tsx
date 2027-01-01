@@ -124,8 +124,28 @@ export function InventoryPage() {
   };
 
   const toggleWorkerPermission = async () => {
-    const next = !settings.workerCanManageInventory;
-    await updateBusinessSettings({ workerCanManageInventory: next }, currentUser);
+    const next = !(settings.workerPermissions?.manageInventory ?? settings.workerCanManageInventory);
+    await updateBusinessSettings(
+      {
+        workerCanManageInventory: next,
+        workerPermissions: {
+          ...(settings.workerPermissions ?? {
+            recordWork: true,
+            viewAllWork: false,
+            viewCustomers: true,
+            manageInventory: false,
+            createChallans: false,
+            viewBilling: false,
+            recordPayments: false,
+            viewLedger: false,
+            viewReports: false,
+            viewAudit: false,
+          }),
+          manageInventory: next,
+        },
+      },
+      currentUser
+    );
     toast(
       next
         ? 'Workers can now view & manage Inventory status!'

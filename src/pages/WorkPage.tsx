@@ -9,7 +9,7 @@ import { Card, Modal, PageHeader, WorkStatusBadge } from '../components/ui/Primi
 import type { Customer, WorkBillingStatus, WorkEntry } from '../types';
 
 export function WorkPage() {
-  const { currentUser, canAccessFinance, dataVersion, refreshData, toast } = useApp();
+  const { currentUser, canAccessFinance, hasPermission, dataVersion, refreshData, toast } = useApp();
   const navigate = useNavigate();
 
   const [entries, setEntries] = useState<WorkEntry[]>([]);
@@ -29,7 +29,7 @@ export function WorkPage() {
   useEffect(() => {
     (async () => {
       const [w, c] = await Promise.all([db.workEntries.toArray(), db.customers.toArray()]);
-      const visible = canAccessFinance ? w : w.filter((x) => x.workerId === currentUser.id);
+      const visible = hasPermission('viewAllWork') || canAccessFinance ? w : w.filter((x) => x.workerId === currentUser.id);
       setEntries(visible.sort((a, b) => b.workDate.localeCompare(a.workDate) || b.createdAt.localeCompare(a.createdAt)));
       setCustomers(c.sort((a, b) => a.name.localeCompare(b.name)));
     })();
