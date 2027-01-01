@@ -17,6 +17,18 @@ import type {
 
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export function isDemoRecord(row: Record<string, unknown>): boolean {
+  const id = row.id;
+  if (typeof id === 'string' && !UUID_REGEX.test(id)) return true;
+  const idem = row.idempotencyKey;
+  if (typeof idem === 'string' && idem.startsWith('seed-')) return true;
+  for (const fk of ['customerId', 'billId', 'paymentId', 'challanId']) {
+    const val = row[fk];
+    if (typeof val === 'string' && val.length > 0 && !UUID_REGEX.test(val)) return true;
+  }
+  return false;
+}
+
 const CLIENT_ONLY_KEYS = new Set([
   'syncState',
   'customerName',
@@ -299,11 +311,7 @@ export async function pushAllToSupabase(): Promise<{
   const pending = await db.syncQueue.where('status').equals('pending').toArray();
   for (const item of pending) {
     try {
-      const reqCustomerId = item.payload?.customerId;
-      const reqBillId = item.payload?.billId;
-      const hasInvalidCustomer = typeof reqCustomerId === 'string' && !UUID_REGEX.test(reqCustomerId);
-      const hasInvalidBill = typeof reqBillId === 'string' && !UUID_REGEX.test(reqBillId);
-      if (!UUID_REGEX.test(item.entityId) || hasInvalidCustomer || hasInvalidBill) {
+      if (!UUID_REGEX.test(item.entityId) || isDemoRecord(item.payload ?? {})) {
         if (item.id !== undefined) await db.syncQueue.update(item.id, { status: 'synced' });
         skippedDemo++;
         continue;

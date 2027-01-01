@@ -136,7 +136,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      await initializeDatabase(true);
+      // Never auto-seed demo data when connected to live Supabase cloud!
+      await initializeDatabase(!isSupabaseConfigured);
       await refreshBillDerivedStatuses();
       await loadMeta();
       if (mounted) setReady(true);
