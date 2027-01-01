@@ -9,7 +9,6 @@ import {
   KeyRound,
   Lock,
   LogIn,
-  LogOut,
   QrCode,
   RefreshCw,
   Save,
@@ -263,14 +262,6 @@ export function SettingsPage() {
     }
   };
 
-  const handleSignOut = async () => {
-    const client = getSupabaseClient();
-    if (!client) return;
-    await client.auth.signOut();
-    setSignedInEmail(null);
-    toast('Signed out of Supabase cloud', 'info');
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     await updateBusinessSettings(form, currentUser);
@@ -466,26 +457,17 @@ export function SettingsPage() {
             {signedInEmail ? (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-slate-700 dark:text-slate-200">
-                  Auto-sync active as <strong>{signedInEmail}</strong> (stays signed in on this device).
+                  Cloud sync permanently linked to <strong>{signedInEmail}</strong> on this device.
                 </span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={isSyncing}
-                    onClick={() => void triggerSync()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 font-semibold"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                    {isSyncing ? 'Syncing...' : 'Push + Pull Now'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50"
-                  >
-                    <LogOut className="w-3.5 h-3.5" /> Sign Out
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => void triggerSync()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 font-semibold"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  {isSyncing ? 'Syncing...' : 'Push + Pull Now'}
+                </button>
               </div>
             ) : (
               <div className="space-y-2.5">

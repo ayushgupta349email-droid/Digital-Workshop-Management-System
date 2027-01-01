@@ -195,12 +195,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        {lastSyncedAt && (
-          <p className="text-[10px] text-slate-400 text-center tabular-nums">
-            Last sync: {new Date(lastSyncedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
-          </p>
-        )}
-
         <div className="flex gap-2">
           <button
             type="button"
@@ -286,43 +280,50 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
             </span>
 
-            {/* Cloud Sync Status */}
-            <button
-              onClick={() => void triggerSync()}
-              disabled={isSyncing}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors',
-                supabaseConnected && supabaseUserEmail
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
-                  : supabaseConnected
-                  ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 hover:bg-amber-100'
-                  : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+            {/* Cloud Sync Status + Last Sync Time right beside it */}
+            <div className="inline-flex items-center gap-1.5">
+              {supabaseConnected && lastSyncedAt && (
+                <span className="hidden md:inline text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                  Last sync: {new Date(lastSyncedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                </span>
               )}
-              title={
-                supabaseConnected
-                  ? supabaseUserEmail
-                    ? `Signed in as ${supabaseUserEmail} — click to sync now`
-                    : 'Supabase connected — sign in once in Business Settings to activate sync'
-                  : 'Local mode'
-              }
-            >
-              {supabaseConnected ? (
-                <RefreshCw className={cn('w-3 h-3', isSyncing && 'animate-spin')} />
-              ) : (
-                <CloudOff className="w-3 h-3" />
-              )}
-              <span className="hidden sm:inline">
-                {!supabaseConnected
-                  ? 'Local'
-                  : isSyncing
-                  ? 'Syncing...'
-                  : !supabaseUserEmail
-                  ? 'Cloud Login'
-                  : pendingSyncCount
-                  ? `Sync (${pendingSyncCount})`
-                  : 'Cloud Synced'}
-              </span>
-            </button>
+              <button
+                onClick={() => void triggerSync()}
+                disabled={isSyncing}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors',
+                  supabaseConnected && supabaseUserEmail
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                    : supabaseConnected
+                    ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 hover:bg-amber-100'
+                    : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                )}
+                title={
+                  supabaseConnected
+                    ? supabaseUserEmail
+                      ? `Signed in as ${supabaseUserEmail} — click to sync now${lastSyncedAt ? ` (Last: ${new Date(lastSyncedAt).toLocaleString('en-IN')})` : ''}`
+                      : 'Supabase connected — sign in once in Business Settings to activate sync'
+                    : 'Local mode'
+                }
+              >
+                {supabaseConnected ? (
+                  <RefreshCw className={cn('w-3 h-3', isSyncing && 'animate-spin')} />
+                ) : (
+                  <CloudOff className="w-3 h-3" />
+                )}
+                <span className="hidden sm:inline">
+                  {!supabaseConnected
+                    ? 'Local'
+                    : isSyncing
+                    ? 'Syncing...'
+                    : !supabaseUserEmail
+                    ? 'Cloud Login'
+                    : pendingSyncCount
+                    ? `Sync (${pendingSyncCount})`
+                    : 'Cloud Synced'}
+                </span>
+              </button>
+            </div>
 
             {/* Quick Lock / Switch Portal (triggers Master Sync before locking) */}
             <button

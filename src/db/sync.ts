@@ -1,4 +1,4 @@
-﻿import { db } from './database';
+import { db } from './database';
 import { getSupabaseClient } from '../lib/supabase';
 import { nowISO, uid } from '../lib/utils';
 import type {
@@ -183,7 +183,7 @@ export async function inspectSupabaseHealth(): Promise<SupabaseHealthReport> {
   const coreReady = coreMissing === 0;
   let message = 'All core Supabase tables are live.';
   if (!coreReady) {
-    message = 'Core tables missing â€” run supabase/SETUP_ALL_IN_ONE.sql in Supabase SQL Editor.';
+    message = 'Core tables missing — run supabase/SETUP_ALL_IN_ONE.sql in Supabase SQL Editor.';
   } else if (!migration003Ready) {
     message = 'Core tables live! Run supabase/migrations/0003_inventory_upi_storage.sql to enable cloud Inventory & live Storage %.';
   } else if (!signedIn) {
@@ -191,7 +191,7 @@ export async function inspectSupabaseHealth(): Promise<SupabaseHealthReport> {
   } else if (!storageRpcReady) {
     message = 'Signed in & synced! Run migration 0003 to enable the live Postgres Storage % meter.';
   } else {
-    message = 'Fully connected â€” cloud sync & live storage meter are active.';
+    message = 'Fully connected — cloud sync & live storage meter are active.';
   }
 
   return {
@@ -299,7 +299,11 @@ export async function pushAllToSupabase(): Promise<{
   const pending = await db.syncQueue.where('status').equals('pending').toArray();
   for (const item of pending) {
     try {
-      if (!UUID_REGEX.test(item.entityId)) {
+      const reqCustomerId = item.payload?.customerId;
+      const reqBillId = item.payload?.billId;
+      const hasInvalidCustomer = typeof reqCustomerId === 'string' && !UUID_REGEX.test(reqCustomerId);
+      const hasInvalidBill = typeof reqBillId === 'string' && !UUID_REGEX.test(reqBillId);
+      if (!UUID_REGEX.test(item.entityId) || hasInvalidCustomer || hasInvalidBill) {
         if (item.id !== undefined) await db.syncQueue.update(item.id, { status: 'synced' });
         skippedDemo++;
         continue;
@@ -338,12 +342,12 @@ export async function pushAllToSupabase(): Promise<{
     ]);
 
   await upsertRows('customers', customers as unknown as Array<Record<string, unknown>>);
-  await upsertRows('challans', challans as unknown as Array<Record<string, unknown>>);
-  await upsertRows('bills', bills as unknown as Array<Record<string, unknown>>);
+  await upsertRows('challans', challans.filter((c) => UUID_REGEX.test(c.customerId)) as unknown as Array<Record<string, unknown>>);
+  await upsertRows('bills', bills.filter((b) => UUID_REGEX.test(b.customerId)) as unknown as Array<Record<string, unknown>>);
 
   // Push immutable bill_items & challan_items snapshots (delete+reinsert per UUID bill/challan)
   for (const b of bills) {
-    if (!UUID_REGEX.test(b.id) || !b.items?.length) continue;
+    if (!UUID_REGEX.test(b.id) || !UUID_REGEX.test(b.customerId) || !b.items?.length) continue;
     try {
       await client.from('bill_items').delete().eq('bill_id', b.id);
       const biRows = b.items.map((it) => ({
@@ -364,7 +368,7 @@ export async function pushAllToSupabase(): Promise<{
     }
   }
   for (const ch of challans) {
-    if (!UUID_REGEX.test(ch.id) || !ch.items?.length) continue;
+    if (!UUID_REGEX.test(ch.id) || !UUID_REGEX.test(ch.customerId) || !ch.items?.length) continue;
     try {
       await client.from('challan_items').delete().eq('challan_id', ch.id);
       const ciRows = ch.items.map((it) => ({
@@ -385,8 +389,8 @@ export async function pushAllToSupabase(): Promise<{
     }
   }
 
-  await upsertRows('work_entries', workEntries as unknown as Array<Record<string, unknown>>, ['voiceTranscript']);
-  await upsertRows('payments', payments as unknown as Array<Record<string, unknown>>);
+  await upsertRows('work_entries', workEntries.filter((w) => UUID_REGEX.test(w.customerId)) as unknown as Array<Record<string, unknown>>, ['voiceTranscript']);
+  await upsertRows('payments', payments.filter((p) => UUID_REGEX.test(p.customerId)) as unknown as Array<Record<string, unknown>>);
   await upsertRows(
     'payment_allocations',
     allocations.filter((a) => UUID_REGEX.test(a.paymentId) && UUID_REGEX.test(a.billId)) as unknown as Array<Record<string, unknown>>
@@ -751,7 +755,7 @@ export async function fullTwoWaySync(): Promise<SyncResult> {
   const totalErrors = pushRes.errors + pullRes.errors;
   const allDetails = [...pushRes.errorDetails, ...pullRes.errorDetails];
   const demoNote = pushRes.skippedDemo > 0 ? ` (${pushRes.skippedDemo} local demo row(s) skipped)` : '';
-  const errNote = allDetails.length > 0 ? ` â€” ${allDetails[0]}` : '';
+  const errNote = allDetails.length > 0 ? ` — ${allDetails[0]}` : '';
 
   return {
     pushed: pushRes.pushed,
@@ -762,7 +766,7 @@ export async function fullTwoWaySync(): Promise<SyncResult> {
     message:
       totalErrors > 0
         ? `Sync finished with ${totalErrors} error(s)${errNote} (pushed ${pushRes.pushed}, pulled ${pullRes.pulled}).`
-        : `Cloud Synced âœ“ â€” pushed ${pushRes.pushed}, pulled ${pullRes.pulled}.${demoNote}`,
+        : `Cloud Synced ✓ — pushed ${pushRes.pushed}, pulled ${pullRes.pulled}.${demoNote}`,
   };
 }
 
