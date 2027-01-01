@@ -128,6 +128,8 @@ export function SettingsPage() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
+  const [showAuthPass, setShowAuthPass] = useState(false);
+  const [authErrorHint, setAuthErrorHint] = useState('');
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [storageReport, setStorageReport] = useState<StorageUsageReport | null>(null);
@@ -183,17 +185,30 @@ export function SettingsPage() {
 
   const handleAuth = async (mode: 'signin' | 'signup') => {
     const client = getSupabaseClient();
-    if (!client || !authEmail.trim() || !authPassword) return;
+    if (!client || !authEmail.trim() || !authPassword) {
+      setAuthErrorHint('Please enter both email address and password (min 6 characters).');
+      return;
+    }
+    setAuthErrorHint('');
     setAuthBusy(true);
     try {
       if (mode === 'signup') {
-        const { error } = await client.auth.signUp({
+        const { data, error } = await client.auth.signUp({
           email: authEmail.trim(),
           password: authPassword,
           options: { data: { full_name: authName.trim() || authEmail.split('@')[0] } },
         });
         if (error) throw error;
-        toast('Account created! Check your email if confirmation is enabled, or sign in now.', 'success');
+        if (data.session) {
+          setSignedInEmail(data.user?.email ?? authEmail.trim());
+          toast('Owner account created & signed in! Syncing now...', 'success');
+          void triggerSync();
+        } else {
+          setAuthErrorHint(
+            'Account created! Check your Gmail inbox (and Spam) for the Supabase confirmation link, click it, then tap Sign In. (Tip: you can also turn off "Confirm email" in Supabase Dashboard → Authentication → Providers → Email for instant login.)'
+          );
+          toast('Verification email sent — check inbox!', 'success');
+        }
       } else {
         const { data, error } = await client.auth.signInWithPassword({
           email: authEmail.trim(),
@@ -201,11 +216,45 @@ export function SettingsPage() {
         });
         if (error) throw error;
         setSignedInEmail(data.user?.email ?? authEmail.trim());
+        setAuthErrorHint('');
         toast('Signed in to Supabase!', 'success');
         void triggerSync();
       }
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Authentication failed', 'error');
+      const msg = err instanceof Error ? err.message : 'Authentication failed';
+      if (msg.toLowerCase().includes('invalid login credentials')) {
+        setAuthErrorHint(
+          'No app account matches this email/password yet (this is separate from your Supabase dashboard login). Click "Create Account" on the right to register this email, or verify the password / confirm the email in Supabase Dashboard → Authentication → Users.'
+        );
+      } else if (msg.toLowerCase().includes('email not confirmed')) {
+        setAuthErrorHint(
+          'Email is not confirmed yet! Open the verification email in your inbox, OR confirm the user manually in Supabase Dashboard → Authentication → Users.'
+        );
+      } else {
+        setAuthErrorHint(msg);
+      }
+      toast(msg, 'error');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleAuthResetPassword = async () => {
+    const client = getSupabaseClient();
+    if (!client || !authEmail.trim()) {
+      setAuthErrorHint('Enter your email address first, then click Forgot Password.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const { error } = await client.auth.resetPasswordForEmail(authEmail.trim());
+      if (error) throw error;
+      toast('Password reset email sent! Check your inbox.', 'success');
+      setAuthErrorHint('Check your email inbox for the password reset link.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send reset email';
+      setAuthErrorHint(msg);
+      toast(msg, 'error');
     } finally {
       setAuthBusy(false);
     }
@@ -423,32 +472,46 @@ export function SettingsPage() {
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
-                    placeholder="Full Name (for Sign Up)"
+                    placeholder="Full Name (for Create Account)"
                     value={authName}
                     onChange={(e) => setAuthName(e.target.value)}
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                   />
                   <input
                     type="email"
                     placeholder="Email address"
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                   />
-                  <input
-                    type="password"
-                    placeholder="Password (min 6 chars)"
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showAuthPass ? 'text' : 'password'}
+                      placeholder="Password (min 6 chars)"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 pr-9 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAuthPass((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    >
+                      {showAuthPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
+                {authErrorHint && (
+                  <p className="text-xs font-medium text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2 leading-relaxed">
+                    {authErrorHint}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={authBusy}
                     onClick={() => void handleAuth('signin')}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold px-4 py-2"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-semibold px-4 py-2"
                   >
                     <LogIn className="w-3.5 h-3.5" /> Sign In
                   </button>
@@ -456,11 +519,22 @@ export function SettingsPage() {
                     type="button"
                     disabled={authBusy}
                     onClick={() => void handleAuth('signup')}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold px-4 py-2"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold px-4 py-2"
                   >
-                    Create First Owner Account
+                    Create Account (First Time)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => void handleAuthResetPassword()}
+                    className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline ml-1"
+                  >
+                    Forgot Cloud Password?
                   </button>
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Tip: This creates your app login inside <strong>Supabase → Authentication → Users</strong> (separate from your Supabase Dashboard account).
+                </p>
               </div>
             )}
           </div>
