@@ -1,4 +1,4 @@
-import { db } from './database';
+﻿import { db } from './database';
 import { getSupabaseClient } from '../lib/supabase';
 import { nowISO, uid } from '../lib/utils';
 import type {
@@ -183,7 +183,7 @@ export async function inspectSupabaseHealth(): Promise<SupabaseHealthReport> {
   const coreReady = coreMissing === 0;
   let message = 'All core Supabase tables are live.';
   if (!coreReady) {
-    message = 'Core tables missing — run supabase/SETUP_ALL_IN_ONE.sql in Supabase SQL Editor.';
+    message = 'Core tables missing â€” run supabase/SETUP_ALL_IN_ONE.sql in Supabase SQL Editor.';
   } else if (!migration003Ready) {
     message = 'Core tables live! Run supabase/migrations/0003_inventory_upi_storage.sql to enable cloud Inventory & live Storage %.';
   } else if (!signedIn) {
@@ -191,7 +191,7 @@ export async function inspectSupabaseHealth(): Promise<SupabaseHealthReport> {
   } else if (!storageRpcReady) {
     message = 'Signed in & synced! Run migration 0003 to enable the live Postgres Storage % meter.';
   } else {
-    message = 'Fully connected — cloud sync & live storage meter are active.';
+    message = 'Fully connected â€” cloud sync & live storage meter are active.';
   }
 
   return {
@@ -211,21 +211,70 @@ export interface SyncResult {
   pushed: number;
   pulled: number;
   errors: number;
+  errorDetails: string[];
   skippedDemo: number;
   message: string;
 }
+
+const BUSINESS_SETTINGS_COLUMNS = new Set([
+  'id',
+  'business_name',
+  'tagline',
+  'address',
+  'phone',
+  'email',
+  'currency',
+  'default_billing_cycle',
+  'week_start_day',
+  'default_due_days',
+  'enable_tax',
+  'tax_label',
+  'default_tax_rate',
+  'gstin',
+  'challan_prefix',
+  'bill_prefix',
+  'receipt_prefix',
+  'challan_show_amounts',
+  'bill_footer_note',
+  'receipt_footer_note',
+  'financial_year_start_month',
+  'migration_date',
+  'worker_portal_password_hash',
+  'worker_portal_password_updated_at',
+  'admin_portal_password_hash',
+  'settings_recovery_password_hash',
+  'settings_recovery_password_updated_at',
+  'worker_can_manage_inventory',
+  'upi_id',
+  'upi_payee_name',
+  'supabase_db_quota_mb',
+  'supabase_storage_quota_mb',
+  'updated_at',
+]);
 
 /**
  * Push all UUID-keyed local records + pending sync queue to Supabase.
  * Non-UUID local seed demo rows are skipped cleanly so demo data never pollutes production DB.
  */
-export async function pushAllToSupabase(): Promise<{ pushed: number; errors: number; skippedDemo: number }> {
+export async function pushAllToSupabase(): Promise<{
+  pushed: number;
+  errors: number;
+  errorDetails: string[];
+  skippedDemo: number;
+}> {
   const client = getSupabaseClient();
-  if (!client) return { pushed: 0, errors: 0, skippedDemo: 0 };
+  if (!client) return { pushed: 0, errors: 0, errorDetails: [], skippedDemo: 0 };
 
   let pushed = 0;
   let errors = 0;
+  const errorDetails: string[] = [];
   let skippedDemo = 0;
+
+  const recordErr = (table: string, msg: string) => {
+    errors++;
+    errorDetails.push(`${table}: ${msg}`);
+    console.warn(`[Supabase sync] ${table}: ${msg}`);
+  };
 
   const upsertRows = async (table: string, rows: Array<Record<string, unknown>>, extraOmit: string[] = []) => {
     const valid: Array<Record<string, unknown>> = [];
@@ -240,7 +289,7 @@ export async function pushAllToSupabase(): Promise<{ pushed: number; errors: num
     if (!valid.length) return;
     const { error } = await client.from(table).upsert(valid);
     if (error) {
-      errors++;
+      recordErr(table, error.message);
     } else {
       pushed += valid.length;
     }
@@ -310,8 +359,8 @@ export async function pushAllToSupabase(): Promise<{ pushed: number; errors: num
       }));
       const { error } = await client.from('bill_items').insert(biRows);
       if (!error) pushed += biRows.length;
-    } catch {
-      errors++;
+    } catch (err) {
+      recordErr('bill_items', err instanceof Error ? err.message : 'insert failed');
     }
   }
   for (const ch of challans) {
@@ -331,8 +380,8 @@ export async function pushAllToSupabase(): Promise<{ pushed: number; errors: num
       }));
       const { error } = await client.from('challan_items').insert(ciRows);
       if (!error) pushed += ciRows.length;
-    } catch {
-      errors++;
+    } catch (err) {
+      recordErr('challan_items', err instanceof Error ? err.message : 'insert failed');
     }
   }
 
@@ -356,34 +405,50 @@ export async function pushAllToSupabase(): Promise<{ pushed: number; errors: num
     }
   }
 
-  // Business Settings (single row id = 1)
+  // Business Settings (single row id = 1, strictly whitelisted columns to prevent PGRST204)
   if (settingsRow) {
     try {
-      const payload = toSupabasePayload(settingsRow as unknown as Record<string, unknown>, [
+      const raw = toSupabasePayload(settingsRow as unknown as Record<string, unknown>, [
         'logoDataUrl',
         'workPrefix',
         'customerPrefix',
+        'workerPermissions',
       ]);
-      payload.id = 1;
-      await client.from('business_settings').upsert(payload);
-    } catch {
-      // non-fatal if optional 0003 columns aren't migrated yet
+      const filtered: Record<string, unknown> = { id: 1 };
+      for (const [k, v] of Object.entries(raw)) {
+        if (BUSINESS_SETTINGS_COLUMNS.has(k)) {
+          filtered[k] = v;
+        }
+      }
+      const { error } = await client.from('business_settings').upsert(filtered);
+      if (error) {
+        recordErr('business_settings', error.message);
+      }
+    } catch (err) {
+      recordErr('business_settings', err instanceof Error ? err.message : 'upsert failed');
     }
   }
 
-  return { pushed, errors, skippedDemo };
+  return { pushed, errors, errorDetails, skippedDemo };
 }
 
 /**
  * Pull all live records from Supabase into IndexedDB, reconstructing nested
  * bill/challan item snapshots and display labels for seamless multi-device sync.
  */
-export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: number }> {
+export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: number; errorDetails: string[] }> {
   const client = getSupabaseClient();
-  if (!client) return { pulled: 0, errors: 0 };
+  if (!client) return { pulled: 0, errors: 0, errorDetails: [] };
 
   let pulled = 0;
   let errors = 0;
+  const errorDetails: string[] = [];
+  const recPullErr = (tbl: string, err: unknown) => {
+    errors++;
+    const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'pull failed';
+    errorDetails.push(`pull ${tbl}: ${msg}`);
+    console.warn(`[Supabase pull] ${tbl}:`, err);
+  };
 
   const fetchTable = async (table: string): Promise<Array<Record<string, unknown>>> => {
     const { data, error } = await client.from(table).select('*').limit(5000);
@@ -461,8 +526,8 @@ export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: n
         await db.bills.bulkPut(bills);
         pulled += bills.length;
       }
-    } catch {
-      errors++;
+    } catch (err) {
+      recPullErr('bills', err);
     }
 
     // Challans + Challan Items
@@ -501,8 +566,8 @@ export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: n
         await db.challans.bulkPut(challans);
         pulled += challans.length;
       }
-    } catch {
-      errors++;
+    } catch (err) {
+      recPullErr('challans', err);
     }
 
     // Work Entries
@@ -524,8 +589,8 @@ export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: n
         await db.workEntries.bulkPut(entries);
         pulled += entries.length;
       }
-    } catch {
-      errors++;
+    } catch (err) {
+      recPullErr('work_entries', err);
     }
 
     // Payments & Allocations
@@ -560,8 +625,8 @@ export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: n
         await db.paymentAllocations.bulkPut(allocations);
         pulled += allocations.length;
       }
-    } catch {
-      errors++;
+    } catch (err) {
+      recPullErr('payments', err);
     }
 
     // Ledger Entries
@@ -577,8 +642,8 @@ export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: n
         await db.ledgerEntries.bulkPut(ledger);
         pulled += ledger.length;
       }
-    } catch {
-      errors++;
+    } catch (err) {
+      recPullErr('ledger_entries', err);
     }
 
     // Inventory Items (optional migration 0003)
@@ -608,8 +673,8 @@ export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: n
         await db.auditLogs.bulkPut(logs);
         pulled += logs.length;
       }
-    } catch {
-      errors++;
+    } catch (err) {
+      recPullErr('audit_logs', err);
     }
 
     // Business Settings (merge cloud values safely without wiping local password hashes if missing)
@@ -638,11 +703,11 @@ export async function pullAllFromSupabase(): Promise<{ pulled: number; errors: n
     } catch {
       // ignore
     }
-  } catch {
-    errors++;
+  } catch (err) {
+    recPullErr('customers', err);
   }
 
-  return { pulled, errors };
+  return { pulled, errors, errorDetails };
 }
 
 export async function fullTwoWaySync(): Promise<SyncResult> {
@@ -652,6 +717,7 @@ export async function fullTwoWaySync(): Promise<SyncResult> {
       pushed: 0,
       pulled: 0,
       errors: 0,
+      errorDetails: [],
       skippedDemo: 0,
       message: 'Supabase URL/Key not configured in environment variables.',
     };
@@ -663,6 +729,7 @@ export async function fullTwoWaySync(): Promise<SyncResult> {
       pushed: 0,
       pulled: 0,
       errors: 0,
+      errorDetails: [],
       skippedDemo: 0,
       message: health.message,
     };
@@ -673,6 +740,7 @@ export async function fullTwoWaySync(): Promise<SyncResult> {
       pushed: 0,
       pulled: 0,
       errors: 0,
+      errorDetails: [],
       skippedDemo: 0,
       message: 'Sign in once to your Supabase Cloud Account in Settings to enable live sync.',
     };
@@ -681,17 +749,20 @@ export async function fullTwoWaySync(): Promise<SyncResult> {
   const pushRes = await pushAllToSupabase();
   const pullRes = await pullAllFromSupabase();
   const totalErrors = pushRes.errors + pullRes.errors;
+  const allDetails = [...pushRes.errorDetails, ...pullRes.errorDetails];
   const demoNote = pushRes.skippedDemo > 0 ? ` (${pushRes.skippedDemo} local demo row(s) skipped)` : '';
+  const errNote = allDetails.length > 0 ? ` â€” ${allDetails[0]}` : '';
 
   return {
     pushed: pushRes.pushed,
     pulled: pullRes.pulled,
     errors: totalErrors,
+    errorDetails: allDetails,
     skippedDemo: pushRes.skippedDemo,
     message:
       totalErrors > 0
-        ? `Sync finished with ${totalErrors} error(s) — pushed ${pushRes.pushed}, pulled ${pullRes.pulled}.${demoNote}`
-        : `Cloud Synced ✓ — pushed ${pushRes.pushed}, pulled ${pullRes.pulled}.${demoNote}`,
+        ? `Sync finished with ${totalErrors} error(s)${errNote} (pushed ${pushRes.pushed}, pulled ${pullRes.pulled}).`
+        : `Cloud Synced âœ“ â€” pushed ${pushRes.pushed}, pulled ${pullRes.pulled}.${demoNote}`,
   };
 }
 

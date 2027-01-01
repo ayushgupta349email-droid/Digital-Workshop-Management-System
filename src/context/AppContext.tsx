@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { db, DEFAULT_SETTINGS, DEFAULT_WORKER_PERMISSIONS } from '../db/database';
 import { initializeDatabase } from '../db/seed';
 import { refreshBillDerivedStatuses, syncPendingQueue, updateBusinessSettings } from '../db/operations';
@@ -31,7 +31,7 @@ interface AppContextValue {
   toggleTheme: () => void;
   activePortal: PortalType | null;
   unlockPortal: (portal: PortalType, password: string, workerId?: string) => Promise<{ ok: boolean; error?: string }>;
-  lockPortal: () => void;
+  lockPortal: (reason?: string) => Promise<void>;
   selectWorkerIdentity: (workerId: string) => void;
   updatePortalPassword: (target: PortalType | 'settings_recovery', newPassword: string) => Promise<void>;
   verifySettingsRecoveryPassword: (password: string) => Promise<boolean>;
@@ -243,16 +243,95 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       sessionStorage.setItem('wms_active_portal', portal);
       setActivePortal(portal);
       toast(portal === 'admin' ? 'Welcome to Office / Admin Portal' : 'Welcome to Workshop Worker Portal', 'success');
+      // Master Sync on every portal login / open!
+      const client = getSupabaseClient();
+      if (client && navigator.onLine) {
+        void client.auth.getSession().then(({ data }) => {
+          if (data?.session) {
+            void syncPendingQueue().then((res) => {
+              if (res.errors === 0) {
+                const ts = new Date().toISOString();
+                setLastSyncedAt(ts);
+                localStorage.setItem('wms_last_synced_at', ts);
+                refreshData();
+              }
+            });
+          }
+        });
+      }
       return { ok: true };
     },
-    [settings, toast]
+    [settings, toast, refreshData]
   );
 
-  const lockPortal = useCallback(() => {
+  const lockPortal = useCallback(async (reason?: string) => {
+    // Master Sync before logout so zero data is ever lost!
+    const client = getSupabaseClient();
+    if (client && navigator.onLine) {
+      const { data } = await client.auth.getSession();
+      if (data?.session) {
+        toast(reason ? `${reason} — syncing data...` : 'Syncing before logout...', 'info');
+        setIsSyncing(true);
+        try {
+          const res = await syncPendingQueue();
+          if (res.errors === 0) {
+            const ts = new Date().toISOString();
+            setLastSyncedAt(ts);
+            localStorage.setItem('wms_last_synced_at', ts);
+          }
+          toast(
+            res.errors === 0
+              ? reason
+                ? `${reason} — data synced ✓`
+                : 'Synced & locked safely ✓'
+              : res.message,
+            res.errors > 0 ? 'error' : 'success'
+          );
+        } finally {
+          setIsSyncing(false);
+        }
+      }
+    } else if (reason) {
+      toast(reason, 'info');
+    }
     sessionStorage.removeItem('wms_active_portal');
     sessionStorage.removeItem('wms_active_user_id');
     setActivePortal(null);
-  }, []);
+  }, [toast]);
+
+  // 5-Minute Inactivity Auto-Logout (with automatic Master Sync before locking!)
+  const inactivityTimerRef = useRef<number | null>(null);
+  const lockPortalRef = useRef(lockPortal);
+  lockPortalRef.current = lockPortal;
+
+  useEffect(() => {
+    if (!activePortal) return;
+    const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+
+    const resetTimer = () => {
+      if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current);
+      inactivityTimerRef.current = window.setTimeout(() => {
+        void lockPortalRef.current('Auto-logged out after 5 min inactivity');
+      }, TIMEOUT_MS);
+    };
+
+    const events = ['mousedown', 'keydown', 'touchstart', 'scroll', 'pointermove'];
+    let lastReset = 0;
+    const onActivity = () => {
+      const now = Date.now();
+      if (now - lastReset > 2000) {
+        lastReset = now;
+        resetTimer();
+      }
+    };
+
+    resetTimer();
+    events.forEach((ev) => window.addEventListener(ev, onActivity, { passive: true }));
+    return () => {
+      if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current);
+      events.forEach((ev) => window.removeEventListener(ev, onActivity));
+    };
+  }, [activePortal]);
 
   const selectWorkerIdentity = useCallback(
     (workerId: string) => {
