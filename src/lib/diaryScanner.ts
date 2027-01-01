@@ -132,22 +132,63 @@ async function callGeminiModel(
   return data.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
 }
 
+export async function checkServerScannerStatus(): Promise<boolean> {
+  try {
+    const resp = await fetch('/api/scan-diary', { method: 'GET' });
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as { configured?: boolean };
+    return Boolean(data.configured);
+  } catch {
+    return false;
+  }
+}
+
 export async function scanDiaryImageWithGemini(
   base64: string,
   mimeType: string,
-  apiKey: string
+  localApiKey?: string
 ): Promise<ScannedDiaryLine[]> {
-  if (!apiKey.trim()) {
-    throw new Error('Please add your Gemini API key first.');
+  // 1. Primary path: server-side Vercel proxy (/api/scan-diary) — works on ALL devices with ZERO per-phone setup!
+  try {
+    const proxyResp = await fetch('/api/scan-diary', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ base64, mimeType }),
+    });
+    if (proxyResp.ok) {
+      const data = (await proxyResp.json()) as { lines?: Array<Omit<ScannedDiaryLine, 'id'>> };
+      return (data.lines ?? []).map((row) => ({
+        ...row,
+        id: Math.random().toString(36).slice(2, 10),
+      })) as ScannedDiaryLine[];
+    }
+    // If server responded with a real error other than missing key / 404, surface it directly
+    if (proxyResp.status !== 404 && proxyResp.status !== 503) {
+      const errData = (await proxyResp.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || `Diary scan failed (${proxyResp.status})`);
+    }
+  } catch (err) {
+    // Only fall back to local browser key if proxy is missing/unavailable
+    if (!localApiKey?.trim()) {
+      throw err instanceof Error
+        ? err
+        : new Error('Diary scanner server is not configured yet. Add GEMINI_API_KEY in Vercel or local Settings.');
+    }
+  }
+
+  // 2. Fallback: optional per-device local key configured inside Business Settings
+  const key = (localApiKey || '').trim();
+  if (!key) {
+    throw new Error('Add GEMINI_API_KEY in Vercel Environment Variables (works on all devices) or paste a key in Business Settings.');
   }
 
   let rawText = '';
   try {
-    rawText = await callGeminiModel('gemini-2.5-flash', apiKey, base64, mimeType);
+    rawText = await callGeminiModel('gemini-2.5-flash', key, base64, mimeType);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg.toLowerCase().includes('not found') || msg.toLowerCase().includes('model')) {
-      rawText = await callGeminiModel('gemini-2.0-flash', apiKey, base64, mimeType);
+      rawText = await callGeminiModel('gemini-2.0-flash', key, base64, mimeType);
     } else {
       throw err;
     }

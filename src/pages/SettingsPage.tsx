@@ -22,7 +22,7 @@ import { inspectSupabaseHealth, type SupabaseHealthReport } from '../db/sync';
 import { clearAllDataAndReset } from '../db/seed';
 import { getSupabaseClient, getSupabaseInfo } from '../lib/supabase';
 import { generateUpiQrDataUrl, hasUpiConfigured } from '../lib/upi';
-import { getGeminiApiKey, setGeminiApiKey } from '../lib/diaryScanner';
+import { checkServerScannerStatus, getGeminiApiKey, setGeminiApiKey } from '../lib/diaryScanner';
 import { useApp } from '../context/AppContext';
 import { formatDateTime } from '../lib/utils';
 import { Badge, Card, PageHeader } from '../components/ui/Primitives';
@@ -62,9 +62,14 @@ export function SettingsPage() {
   const [newRecoveryPass, setNewRecoveryPass] = useState('');
   const [savingPass, setSavingPass] = useState<'admin' | 'worker' | 'settings_recovery' | null>(null);
 
-  // Gemini Vision API key (strictly stored in browser localStorage!)
+  // Gemini Vision API key (all-devices via Vercel server env OR optional local fallback)
   const [geminiDraft, setGeminiDraft] = useState(() => getGeminiApiKey());
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [serverScannerActive, setServerScannerActive] = useState(false);
+
+  useEffect(() => {
+    void checkServerScannerStatus().then(setServerScannerActive);
+  }, []);
 
   const [form, setForm] = useState<BusinessSettings>(settings);
 
@@ -971,15 +976,15 @@ export function SettingsPage() {
           </div>
         </Card>
 
-        {/* AI Diary Photo Scanner API Key (Moved here from Work Entry Hub!) */}
+        {/* AI Diary Photo Scanner API Key (All-Devices via Vercel Server OR Local Override) */}
         <Card className="p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <KeyRound className="w-5 h-5 text-sky-600 dark:text-sky-400" />
               <div>
-                <h2 className="font-bold text-slate-900 dark:text-white">AI Diary Scanner (Gemini Vision API Key)</h2>
+                <h2 className="font-bold text-slate-900 dark:text-white">AI Diary Scanner (All Devices via Vercel)</h2>
                 <p className="text-xs text-slate-500">
-                  Stored <strong>only in this browser</strong> (never pushed to GitHub or Supabase). Get a free key from{' '}
+                  For <strong>every phone &amp; PC automatically</strong>, add <code className="font-mono">GEMINI_API_KEY</code> (free from{' '}
                   <a
                     href="https://aistudio.google.com/apikey"
                     target="_blank"
@@ -988,12 +993,12 @@ export function SettingsPage() {
                   >
                     Google AI Studio
                   </a>
-                  .
+                  ) inside <strong>Vercel → Project Settings → Environment Variables</strong> (no <code className="font-mono">VITE_</code> prefix, so it stays secret on the server!).
                 </p>
               </div>
             </div>
-            <Badge variant={getGeminiApiKey() ? 'emerald' : 'amber'}>
-              {getGeminiApiKey() ? 'Configured' : 'Not Set'}
+            <Badge variant={serverScannerActive ? 'emerald' : getGeminiApiKey() ? 'sky' : 'amber'}>
+              {serverScannerActive ? 'Active (All Devices)' : getGeminiApiKey() ? 'This Device Only' : 'Not Set'}
             </Badge>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
@@ -1002,7 +1007,7 @@ export function SettingsPage() {
                 type={showGeminiKey ? 'text' : 'password'}
                 value={geminiDraft}
                 onChange={(e) => setGeminiDraft(e.target.value)}
-                placeholder="Paste Gemini API key (AIza...)"
+                placeholder="Optional local fallback key for this device only (AIza...)"
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 pr-10 text-sm font-mono"
               />
               <button
@@ -1018,7 +1023,7 @@ export function SettingsPage() {
               onClick={handleSaveGeminiKey}
               className="rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold px-5 py-2.5 shrink-0"
             >
-              Save API Key
+              Save Local Key
             </button>
           </div>
         </Card>

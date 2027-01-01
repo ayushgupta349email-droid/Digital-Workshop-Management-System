@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Camera, CheckCircle2, KeyRound, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { createCustomer, createWorkEntries } from '../../db/operations';
 import {
+  checkServerScannerStatus,
   compressImageForScan,
   getGeminiApiKey,
   scanDiaryImageWithGemini,
@@ -40,7 +41,14 @@ export function DiaryPhotoScanPanel({
   onSaved: () => void;
 }) {
   const { currentUser, isAdmin, toast } = useApp();
-  const apiKey = getGeminiApiKey();
+  const localApiKey = getGeminiApiKey();
+  const [serverReady, setServerReady] = useState<boolean>(false);
+
+  useEffect(() => {
+    void checkServerScannerStatus().then(setServerReady);
+  }, []);
+
+  const scannerReady = serverReady || Boolean(localApiKey);
 
   const [previewUrl, setPreviewUrl] = useState('');
   const [base64, setBase64] = useState('');
@@ -66,8 +74,8 @@ export function DiaryPhotoScanPanel({
   };
 
   const handleScan = async () => {
-    if (!apiKey) {
-      toast('API key not configured — ask Admin to add it in Business Settings.', 'error');
+    if (!scannerReady) {
+      toast('Add GEMINI_API_KEY in Vercel (for all devices) or Business Settings.', 'error');
       return;
     }
     if (!base64) {
@@ -76,7 +84,7 @@ export function DiaryPhotoScanPanel({
     }
     setScanning(true);
     try {
-      const extracted = await scanDiaryImageWithGemini(base64, mimeType, apiKey);
+      const extracted = await scanDiaryImageWithGemini(base64, mimeType, localApiKey);
       if (!extracted.length) {
         toast('No readable lines detected. Try a clearer photo with good lighting.', 'info');
       } else {
@@ -146,24 +154,24 @@ export function DiaryPhotoScanPanel({
 
   return (
     <div className="space-y-5">
-      {/* Status-only indicator (API key is managed strictly inside Business Settings) */}
+      {/* Status-only indicator (server-side key works on ALL devices automatically!) */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-sky-600 dark:text-sky-400" />
           <span className="text-sm font-bold text-slate-900 dark:text-white">
             AI Handwriting Scanner (Gemini Vision)
           </span>
-          <Badge variant={apiKey ? 'emerald' : 'amber'}>
-            {apiKey ? 'Ready' : 'API Key Missing'}
+          <Badge variant={scannerReady ? 'emerald' : 'amber'}>
+            {serverReady ? 'Ready (All Devices)' : localApiKey ? 'Ready (This Device)' : 'Needs Setup'}
           </Badge>
         </div>
-        {!apiKey && isAdmin && (
+        {!scannerReady && isAdmin && (
           <Link to="/settings" className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline">
             Configure in Business Settings →
           </Link>
         )}
-        {!apiKey && !isAdmin && (
-          <span className="text-xs text-slate-500">Ask Admin to add the API key in Settings.</span>
+        {!scannerReady && !isAdmin && (
+          <span className="text-xs text-slate-500">Ask Admin to enable GEMINI_API_KEY in Vercel.</span>
         )}
       </div>
 
