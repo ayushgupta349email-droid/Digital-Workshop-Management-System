@@ -12,7 +12,12 @@ import type {
   WorkEntry,
 } from '../types';
 import { addDaysISO, nowISO, todayISO } from '../lib/utils';
-import { DEFAULT_ADMIN_PASSWORD, DEFAULT_WORKER_PASSWORD, hashPortalPassword } from '../lib/security';
+import {
+  DEFAULT_ADMIN_PASSWORD,
+  DEFAULT_SETTINGS_RECOVERY_PASSWORD,
+  DEFAULT_WORKER_PASSWORD,
+  hashPortalPassword,
+} from '../lib/security';
 
 export const DEMO_USERS: UserProfile[] = [
   {
@@ -63,6 +68,10 @@ export async function initializeDatabase(loadDemoData = true): Promise<void> {
     if (!existingSettings.adminPortalPasswordHash) {
       updates.adminPortalPasswordHash = await hashPortalPassword(DEFAULT_ADMIN_PASSWORD);
     }
+    if (!existingSettings.settingsRecoveryPasswordHash) {
+      updates.settingsRecoveryPasswordHash = await hashPortalPassword(DEFAULT_SETTINGS_RECOVERY_PASSWORD);
+      updates.settingsRecoveryPasswordUpdatedAt = nowISO();
+    }
     if (Object.keys(updates).length > 0) {
       await db.settings.put({ ...existingSettings, ...updates, updatedAt: nowISO() });
     }
@@ -84,9 +93,10 @@ export async function initializeDatabase(loadDemoData = true): Promise<void> {
     return;
   }
 
-  const [workerHash, adminHash] = await Promise.all([
+  const [workerHash, adminHash, recoveryHash] = await Promise.all([
     hashPortalPassword(DEFAULT_WORKER_PASSWORD),
     hashPortalPassword(DEFAULT_ADMIN_PASSWORD),
+    hashPortalPassword(DEFAULT_SETTINGS_RECOVERY_PASSWORD),
   ]);
 
   await db.settings.put({
@@ -94,6 +104,8 @@ export async function initializeDatabase(loadDemoData = true): Promise<void> {
     workerPortalPasswordHash: workerHash,
     workerPortalPasswordUpdatedAt: nowISO(),
     adminPortalPasswordHash: adminHash,
+    settingsRecoveryPasswordHash: recoveryHash,
+    settingsRecoveryPasswordUpdatedAt: nowISO(),
     updatedAt: nowISO(),
   });
   await db.users.bulkPut(DEMO_USERS);

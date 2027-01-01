@@ -1,7 +1,9 @@
 // Client-side SHA-256 password hashing helper (Web Crypto API)
-// Default initial passwords (editable anytime by Admin inside Workers & Passwords)
+// Default initial passwords (editable anytime inside Settings / Workers & Password)
 export const DEFAULT_WORKER_PASSWORD = 'worker123';
 export const DEFAULT_ADMIN_PASSWORD = 'admin123';
+// Shared password for BOTH locking the Settings section AND recovering/resetting Admin password
+export const DEFAULT_SETTINGS_RECOVERY_PASSWORD = '8910847950';
 
 export async function hashPortalPassword(password: string): Promise<string> {
   const normalized = password.trim();
@@ -11,7 +13,6 @@ export async function hashPortalPassword(password: string): Promise<string> {
     const bytes = Array.from(new Uint8Array(hashBuffer));
     return bytes.map((b) => b.toString(16).padStart(2, '0')).join('');
   }
-  // Fallback deterministic encoding for very old insecure contexts
   let hash = 0;
   for (let i = 0; i < normalized.length; i++) {
     hash = (hash << 5) - hash + normalized.charCodeAt(i);

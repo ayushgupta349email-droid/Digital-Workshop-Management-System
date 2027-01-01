@@ -4,10 +4,12 @@ import { cn } from '../../lib/utils';
 import type { BillStatus, SyncState, WorkBillingStatus } from '../../types';
 
 export function Card({ children, className }: { children: React.ReactNode; className?: string }) {
+  const hasCustomBg = Boolean(className && /(?:^|\s)(?:dark:)?bg-(?!opacity)/.test(className));
   return (
     <div
       className={cn(
-        'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs transition-colors',
+        'rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs transition-colors',
+        !hasCustomBg && 'bg-white dark:bg-slate-900',
         className
       )}
     >

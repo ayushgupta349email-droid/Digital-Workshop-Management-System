@@ -120,9 +120,9 @@ export function LedgerPage() {
 
       {/* Global Dues Summary & Ageing Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-        <Card className="p-4 lg:col-span-2 bg-slate-900 text-white border-0">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Total Outstanding</p>
-          <p className="text-2xl font-extrabold tabular-nums mt-1">{formatCurrency(totalReceivable)}</p>
+        <Card className="p-4 lg:col-span-2 bg-slate-900 dark:bg-slate-800 text-white border border-slate-800 dark:border-slate-700">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Total Outstanding</p>
+          <p className="text-2xl font-extrabold tabular-nums mt-1 text-white">{formatCurrency(totalReceivable)}</p>
           <p className="text-[11px] text-amber-300 mt-1">Unallocated advances: {formatCurrency(totalAdvance)}</p>
         </Card>
         <Card className="p-4">

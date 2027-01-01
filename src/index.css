@@ -21,24 +21,36 @@
   }
 }
 
-/* Seamless Dark Mode polish across all tables, inputs, and cards (never affects printed docs) */
-.dark main input:not([type='checkbox']):not([type='radio']):not([type='file']),
+/* ============================================================================
+   Permanent High-Contrast Light & Dark Mode Polish (excludes .print-area)
+   ============================================================================ */
+
+/* Dark cards ALWAYS stay crisp white-on-dark in BOTH Light & Dark modes */
+.bg-slate-900:not(.print-area),
+.bg-slate-950:not(.print-area) {
+  color: #f8fafc;
+}
+
+/* Inputs, selects, textareas in Dark Mode */
+.dark main input:not([type='checkbox']):not([type='radio']):not([type='file']):not(.keep-light),
 .dark main select,
 .dark main textarea {
   background-color: #1e293b;
   border-color: #334155;
-  color: #f1f5f9;
+  color: #f8fafc;
 }
 .dark main input::placeholder,
 .dark main textarea::placeholder {
-  color: #64748b;
+  color: #94a3b8;
 }
+
+/* Table headers & hover rows in Dark Mode */
 .dark main table thead {
-  background-color: rgba(30, 41, 59, 0.75) !important;
-  color: #94a3b8 !important;
+  background-color: rgba(30, 41, 59, 0.9) !important;
+  color: #cbd5e1 !important;
 }
 .dark main tbody tr:hover {
-  background-color: rgba(30, 41, 59, 0.5) !important;
+  background-color: rgba(30, 41, 59, 0.55) !important;
 }
 .dark main .divide-slate-100 > :not(:first-child) {
   border-color: #1e293b;
@@ -48,32 +60,103 @@
 .dark main .border-slate-300 {
   border-color: #334155;
 }
-.dark main .bg-slate-50,
-.dark main .bg-slate-50\/70 {
-  background-color: rgba(30, 41, 59, 0.55);
-}
-.dark main .text-slate-900 {
-  color: #f8fafc;
-}
-.dark main .text-slate-800 {
-  color: #e2e8f0;
-}
-.dark main .text-slate-700 {
-  color: #cbd5e1;
-}
-.dark main .text-slate-600 {
-  color: #94a3b8;
+
+/* Neutral surfaces in Dark Mode */
+.dark main .bg-slate-50:not(.print-area):not(.print-area *),
+.dark main .bg-slate-50\/70:not(.print-area):not(.print-area *) {
+  background-color: rgba(30, 41, 59, 0.65);
 }
 .dark main .bg-white:not(.print-area):not(.print-area *) {
   background-color: #0f172a;
 }
+
+/* Soft accent surfaces adapt to readable translucent dark surfaces */
+.dark main .bg-amber-50:not(.print-area):not(.print-area *),
+.dark main .bg-amber-50\/40:not(.print-area):not(.print-area *),
+.dark main .bg-amber-50\/60:not(.print-area):not(.print-area *),
+.dark main .bg-amber-50\/70:not(.print-area):not(.print-area *) {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+.dark main .bg-emerald-50:not(.print-area):not(.print-area *),
+.dark main .bg-emerald-50\/40:not(.print-area):not(.print-area *),
+.dark main .bg-emerald-50\/60:not(.print-area):not(.print-area *) {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+.dark main .bg-sky-50:not(.print-area):not(.print-area *),
+.dark main .bg-sky-50\/40:not(.print-area):not(.print-area *) {
+  background-color: rgba(14, 165, 233, 0.14);
+}
+.dark main .bg-rose-50:not(.print-area):not(.print-area *),
+.dark main .bg-rose-50\/20:not(.print-area):not(.print-area *) {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+
+/* High-contrast neutral text in Dark Mode (never overrides bright accent buttons!) */
+.dark main .text-slate-900:not(.bg-amber-500):not(.bg-amber-400):not(.print-area):not(.print-area *) {
+  color: #f8fafc;
+}
+.dark main .text-slate-800:not(.print-area):not(.print-area *) {
+  color: #e2e8f0;
+}
+.dark main .text-slate-700:not(.print-area):not(.print-area *) {
+  color: #cbd5e1;
+}
+.dark main .text-slate-600:not(.print-area):not(.print-area *) {
+  color: #cbd5e1;
+}
+.dark main .text-slate-500:not(.print-area):not(.print-area *) {
+  color: #94a3b8;
+}
+
+/* High-contrast semantic colored text in Dark Mode (money amounts, dues, warnings) */
+.dark main .text-rose-700:not(.print-area):not(.print-area *),
+.dark main .text-rose-800:not(.print-area):not(.print-area *) {
+  color: #fda4af;
+}
+.dark main .text-emerald-700:not(.print-area):not(.print-area *),
+.dark main .text-emerald-800:not(.print-area):not(.print-area *) {
+  color: #6ee7b7;
+}
+.dark main .text-amber-700:not(.print-area):not(.print-area *),
+.dark main .text-amber-800:not(.print-area):not(.print-area *) {
+  color: #fcd34d;
+}
+.dark main .text-orange-700:not(.print-area):not(.print-area *) {
+  color: #fdba74;
+}
+.dark main .text-sky-700:not(.print-area):not(.print-area *) {
+  color: #7dd3fc;
+}
+
+/* Explicit crisp button contrast in BOTH modes */
+.bg-amber-500.text-slate-950,
+.bg-amber-400.text-slate-950 {
+  color: #020617 !important;
+}
+.bg-emerald-600.text-white,
+.bg-sky-600.text-white,
+.bg-rose-600.text-white {
+  color: #ffffff !important;
+}
+
+/* Keep printable document previews ALWAYS crisp dark-ink on white paper */
 .dark .print-area,
-.dark .print-area * {
+.dark .print-area *:not(.bg-slate-900):not(.bg-slate-900 *) {
   color: #0f172a;
+}
+.dark .print-area {
+  background-color: #ffffff !important;
 }
 .dark .print-area .bg-slate-900,
 .dark .print-area .bg-slate-900 * {
   color: #ffffff;
+}
+.dark .print-area .text-amber-400 {
+  color: #fbbf24 !important;
+}
+.dark .print-area .text-emerald-700,
+.dark .print-area .text-emerald-800 {
+  color: #047857 !important;
 }
 
 /* Custom subtle scrollbars */

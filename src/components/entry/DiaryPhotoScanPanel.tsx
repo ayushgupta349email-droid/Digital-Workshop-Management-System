@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Camera, CheckCircle2, KeyRound, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { createCustomer, createWorkEntries } from '../../db/operations';
 import {
   compressImageForScan,
   getGeminiApiKey,
   scanDiaryImageWithGemini,
-  setGeminiApiKey,
   type ScannedDiaryLine,
 } from '../../lib/diaryScanner';
 import { useApp } from '../../context/AppContext';
@@ -39,10 +39,8 @@ export function DiaryPhotoScanPanel({
   workDate: string;
   onSaved: () => void;
 }) {
-  const { currentUser, toast } = useApp();
-  const [apiKey, setApiKey] = useState(() => getGeminiApiKey());
-  const [showKeyBox, setShowKeyBox] = useState(() => !getGeminiApiKey());
-  const [keyDraft, setKeyDraft] = useState(() => getGeminiApiKey());
+  const { currentUser, isAdmin, toast } = useApp();
+  const apiKey = getGeminiApiKey();
 
   const [previewUrl, setPreviewUrl] = useState('');
   const [base64, setBase64] = useState('');
@@ -51,13 +49,6 @@ export function DiaryPhotoScanPanel({
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<ScannedDiaryLine[]>([]);
   const [defaultParty, setDefaultParty] = useState('');
-
-  const handleSaveKey = () => {
-    setGeminiApiKey(keyDraft);
-    setApiKey(keyDraft.trim());
-    setShowKeyBox(false);
-    toast(keyDraft.trim() ? 'Gemini API key saved on this device!' : 'API key cleared', 'success');
-  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -76,8 +67,7 @@ export function DiaryPhotoScanPanel({
 
   const handleScan = async () => {
     if (!apiKey) {
-      setShowKeyBox(true);
-      toast('Add your Gemini API key first to scan photos.', 'error');
+      toast('API key not configured — ask Admin to add it in Business Settings.', 'error');
       return;
     }
     if (!base64) {
@@ -156,58 +146,24 @@ export function DiaryPhotoScanPanel({
 
   return (
     <div className="space-y-5">
-      {/* Gemini Key Card */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-            <span className="text-sm font-bold text-slate-900 dark:text-white">
-              AI Handwriting Scanner (Gemini Vision)
-            </span>
-            <Badge variant={apiKey ? 'emerald' : 'amber'}>
-              {apiKey ? 'API Key Ready' : 'Needs Free API Key'}
-            </Badge>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowKeyBox((v) => !v)}
-            className="text-xs font-semibold text-sky-600 hover:underline"
-          >
-            {showKeyBox ? 'Hide Key Setup' : 'Edit Key'}
-          </button>
+      {/* Status-only indicator (API key is managed strictly inside Business Settings) */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <KeyRound className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+          <span className="text-sm font-bold text-slate-900 dark:text-white">
+            AI Handwriting Scanner (Gemini Vision)
+          </span>
+          <Badge variant={apiKey ? 'emerald' : 'amber'}>
+            {apiKey ? 'Ready' : 'API Key Missing'}
+          </Badge>
         </div>
-
-        {showKeyBox && (
-          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-            <p className="text-xs text-slate-500">
-              Your key is stored <strong>only in this browser</strong> (never uploaded to GitHub or Supabase). Get a free key from{' '}
-              <a
-                href="https://aistudio.google.com/apikey"
-                target="_blank"
-                rel="noreferrer"
-                className="text-sky-600 underline font-semibold"
-              >
-                Google AI Studio
-              </a>
-              .
-            </p>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={keyDraft}
-                onChange={(e) => setKeyDraft(e.target.value)}
-                placeholder="Paste Gemini API key (AIza...)"
-                className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono"
-              />
-              <button
-                type="button"
-                onClick={handleSaveKey}
-                className="rounded-xl bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-bold px-4 py-2"
-              >
-                Save Key
-              </button>
-            </div>
-          </div>
+        {!apiKey && isAdmin && (
+          <Link to="/settings" className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline">
+            Configure in Business Settings →
+          </Link>
+        )}
+        {!apiKey && !isAdmin && (
+          <span className="text-xs text-slate-500">Ask Admin to add the API key in Settings.</span>
         )}
       </div>
 

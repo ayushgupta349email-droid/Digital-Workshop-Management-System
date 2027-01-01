@@ -30,7 +30,9 @@ interface AppContextValue {
   unlockPortal: (portal: PortalType, password: string, workerId?: string) => Promise<{ ok: boolean; error?: string }>;
   lockPortal: () => void;
   selectWorkerIdentity: (workerId: string) => void;
-  updatePortalPassword: (target: PortalType, newPassword: string) => Promise<void>;
+  updatePortalPassword: (target: PortalType | 'settings_recovery', newPassword: string) => Promise<void>;
+  verifySettingsRecoveryPassword: (password: string) => Promise<boolean>;
+  resetAdminWithRecovery: (recoveryPassword: string, newAdminPassword: string) => Promise<{ ok: boolean; error?: string }>;
   refreshData: () => void;
   triggerSync: () => Promise<void>;
   toast: (text: string, type?: ToastMessage['type']) => void;
@@ -206,8 +208,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [users, toast]
   );
 
+  const verifySettingsRecoveryPassword = useCallback(
+    async (password: string): Promise<boolean> => {
+      const latestSettings = (await db.settings.get(1)) ?? settings;
+      return verifyPortalPassword(password, latestSettings.settingsRecoveryPasswordHash);
+    },
+    [settings]
+  );
+
   const updatePortalPassword = useCallback(
-    async (target: PortalType, newPassword: string) => {
+    async (target: PortalType | 'settings_recovery', newPassword: string) => {
       if (newPassword.trim().length < 4) {
         throw new Error('Password must be at least 4 characters long.');
       }
@@ -215,17 +225,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const patch =
         target === 'worker'
           ? { workerPortalPasswordHash: hash, workerPortalPasswordUpdatedAt: new Date().toISOString() }
-          : { adminPortalPasswordHash: hash };
+          : target === 'admin'
+          ? { adminPortalPasswordHash: hash }
+          : { settingsRecoveryPasswordHash: hash, settingsRecoveryPasswordUpdatedAt: new Date().toISOString() };
       await updateBusinessSettings(patch, currentUser);
       await loadMeta();
       toast(
         target === 'worker'
           ? 'Worker Portal password updated!'
-          : 'Admin Portal password updated!',
+          : target === 'admin'
+          ? 'Admin Portal password updated!'
+          : 'Settings & Recovery password updated!',
         'success'
       );
     },
     [currentUser, loadMeta, toast]
+  );
+
+  const resetAdminWithRecovery = useCallback(
+    async (recoveryPassword: string, newAdminPassword: string): Promise<{ ok: boolean; error?: string }> => {
+      const latestSettings = (await db.settings.get(1)) ?? settings;
+      const valid = await verifyPortalPassword(recoveryPassword, latestSettings.settingsRecoveryPasswordHash);
+      if (!valid) {
+        return { ok: false, error: 'Incorrect recovery password.' };
+      }
+      if (newAdminPassword.trim().length < 4) {
+        return { ok: false, error: 'New admin password must be at least 4 characters.' };
+      }
+      const newHash = await hashPortalPassword(newAdminPassword);
+      const uList = await db.users.toArray();
+      const admin = uList.find((u) => u.role === 'admin' && u.isActive) ?? FALLBACK_ADMIN;
+      await updateBusinessSettings({ adminPortalPasswordHash: newHash }, admin);
+      await loadMeta();
+      toast('Admin password reset successfully! You can now sign in.', 'success');
+      return { ok: true };
+    },
+    [settings, loadMeta, toast]
   );
 
   const triggerSync = useCallback(async () => {
@@ -254,6 +289,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         lockPortal,
         selectWorkerIdentity,
         updatePortalPassword,
+        verifySettingsRecoveryPassword,
+        resetAdminWithRecovery,
         refreshData,
         triggerSync,
         toast,

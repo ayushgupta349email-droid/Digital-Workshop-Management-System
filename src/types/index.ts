@@ -60,6 +60,8 @@ export interface BusinessSettings {
   workerPortalPasswordHash?: string;
   workerPortalPasswordUpdatedAt?: string;
   adminPortalPasswordHash?: string;
+  settingsRecoveryPasswordHash?: string;
+  settingsRecoveryPasswordUpdatedAt?: string;
   workerCanManageInventory?: boolean;
   upiId?: string;
   upiPayeeName?: string;

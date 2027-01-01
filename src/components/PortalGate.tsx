@@ -4,7 +4,7 @@ import { useApp, type PortalType } from '../context/AppContext';
 import { DEFAULT_ADMIN_PASSWORD, DEFAULT_WORKER_PASSWORD } from '../lib/security';
 
 export function PortalGate() {
-  const { settings, users, theme, toggleTheme, unlockPortal } = useApp();
+  const { settings, users, theme, toggleTheme, unlockPortal, resetAdminWithRecovery } = useApp();
   const activeWorkers = users.filter((u) => u.role === 'worker' && u.isActive);
 
   const [selectedPortal, setSelectedPortal] = useState<PortalType>('worker');
@@ -14,6 +14,11 @@ export function PortalGate() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Admin password recovery using the shared Settings & Recovery password
+  const [recoverMode, setRecoverMode] = useState(false);
+  const [recoveryInput, setRecoveryInput] = useState('');
+  const [newAdminPass, setNewAdminPass] = useState('');
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -21,6 +26,22 @@ export function PortalGate() {
     const res = await unlockPortal(selectedPortal, password, selectedWorkerId);
     setSubmitting(false);
     if (!res.ok) setError(res.error || 'Access denied');
+  };
+
+  const handleRecoverAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    const res = await resetAdminWithRecovery(recoveryInput, newAdminPass);
+    setSubmitting(false);
+    if (!res.ok) {
+      setError(res.error || 'Recovery failed');
+      return;
+    }
+    setRecoverMode(false);
+    setRecoveryInput('');
+    setPassword(newAdminPass);
+    setNewAdminPass('');
   };
 
   return (
@@ -175,9 +196,72 @@ export function PortalGate() {
 
             <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
               First-time defaults — Admin: <code className="font-mono">{DEFAULT_ADMIN_PASSWORD}</code> • Worker:{' '}
-              <code className="font-mono">{DEFAULT_WORKER_PASSWORD}</code> (Admin can edit both anytime).
+              <code className="font-mono">{DEFAULT_WORKER_PASSWORD}</code>
             </p>
+
+            {selectedPortal === 'admin' && !recoverMode && (
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoverMode(true);
+                    setError('');
+                  }}
+                  className="text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                >
+                  Forgot Admin Password? Reset with Recovery Password
+                </button>
+              </div>
+            )}
           </form>
+
+          {selectedPortal === 'admin' && recoverMode && (
+            <form
+              onSubmit={handleRecoverAdmin}
+              className="rounded-2xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 p-5 shadow-sm space-y-3"
+            >
+              <p className="text-sm font-bold text-slate-900 dark:text-white">Reset Admin Password</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Enter your shared Settings / Recovery Password to set a new Admin password.
+              </p>
+              <input
+                type="password"
+                required
+                value={recoveryInput}
+                onChange={(e) => setRecoveryInput(e.target.value)}
+                placeholder="Recovery / Settings password"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
+              />
+              <input
+                type="password"
+                required
+                minLength={4}
+                value={newAdminPass}
+                onChange={(e) => setNewAdminPass(e.target.value)}
+                placeholder="New Admin password (min 4 chars)"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoverMode(false);
+                    setError('');
+                  }}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 px-4 py-2 text-xs font-bold"
+                >
+                  Reset Admin Password
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     </div>
