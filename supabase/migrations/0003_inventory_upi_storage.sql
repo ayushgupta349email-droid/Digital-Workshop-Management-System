@@ -6,6 +6,9 @@
 -- 1. Business Settings additions (UPI QR + Worker Inventory permission + Quotas)
 alter table public.business_settings
   add column if not exists worker_can_manage_inventory boolean not null default false,
+  add column if not exists worker_portal_password_hash text,
+  add column if not exists worker_portal_password_updated_at timestamptz,
+  add column if not exists admin_portal_password_hash text,
   add column if not exists settings_recovery_password_hash text,
   add column if not exists settings_recovery_password_updated_at timestamptz,
   add column if not exists upi_id text default '',

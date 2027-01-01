@@ -424,9 +424,26 @@ export async function pushAllToSupabase(): Promise<{
           filtered[k] = v;
         }
       }
-      const { error } = await client.from('business_settings').upsert(filtered);
-      if (error) {
-        recordErr('business_settings', error.message);
+      // Auto-strip any unmigrated optional column on PGRST204 so sync never breaks!
+      let attempts = 0;
+      let lastErr = null;
+      while (attempts < 10) {
+        const { error } = await client.from('business_settings').upsert(filtered);
+        if (!error) {
+          lastErr = null;
+          break;
+        }
+        const m = error.message.match(/Could not find the '([^']+)' column/i);
+        if (m && m[1] && m[1] in filtered) {
+          delete filtered[m[1]];
+          attempts++;
+          continue;
+        }
+        lastErr = error.message;
+        break;
+      }
+      if (lastErr) {
+        recordErr('business_settings', lastErr);
       }
     } catch (err) {
       recordErr('business_settings', err instanceof Error ? err.message : 'upsert failed');
