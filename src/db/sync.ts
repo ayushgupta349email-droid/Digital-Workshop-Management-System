@@ -428,7 +428,9 @@ export async function pushAllToSupabase(): Promise<{
       let attempts = 0;
       let lastErr = null;
       while (attempts < 10) {
-        const { error } = await client.from('business_settings').upsert(filtered);
+        // Row id=1 is seeded by 0001_initial_schema.sql; use UPDATE (matches settings_update_owner RLS policy)
+        const { id: _rowId, ...updateFields } = filtered;
+        const { error } = await client.from('business_settings').update(updateFields).eq('id', 1);
         if (!error) {
           lastErr = null;
           break;
