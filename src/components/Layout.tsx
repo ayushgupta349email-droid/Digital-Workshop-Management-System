@@ -78,6 +78,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     selectWorkerIdentity,
     isOnline,
     supabaseConnected,
+    supabaseUserEmail,
+    isSyncing,
     pendingSyncCount,
     triggerSync,
   } = useApp();
@@ -277,17 +279,38 @@ export function Layout({ children }: { children: React.ReactNode }) {
             {/* Cloud Sync Status */}
             <button
               onClick={() => void triggerSync()}
+              disabled={isSyncing}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors',
-                supabaseConnected
-                  ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-900/60'
+                supabaseConnected && supabaseUserEmail
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                  : supabaseConnected
+                  ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 hover:bg-amber-100'
                   : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
               )}
-              title="Sync pending records with Supabase"
+              title={
+                supabaseConnected
+                  ? supabaseUserEmail
+                    ? `Signed in as ${supabaseUserEmail} — click to sync now`
+                    : 'Supabase connected — sign in once in Business Settings to activate sync'
+                  : 'Local mode'
+              }
             >
-              {supabaseConnected ? <RefreshCw className="w-3 h-3" /> : <CloudOff className="w-3 h-3" />}
+              {supabaseConnected ? (
+                <RefreshCw className={cn('w-3 h-3', isSyncing && 'animate-spin')} />
+              ) : (
+                <CloudOff className="w-3 h-3" />
+              )}
               <span className="hidden sm:inline">
-                {supabaseConnected ? (pendingSyncCount ? `Sync (${pendingSyncCount})` : 'Cloud Ready') : 'Local'}
+                {!supabaseConnected
+                  ? 'Local'
+                  : isSyncing
+                  ? 'Syncing...'
+                  : !supabaseUserEmail
+                  ? 'Cloud Login'
+                  : pendingSyncCount
+                  ? `Sync (${pendingSyncCount})`
+                  : 'Cloud Synced'}
               </span>
             </button>
 

@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import { addDaysISO, daysBetween, nowISO, round2, todayISO, uid } from '../lib/utils';
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
+import { fullTwoWaySync, inspectSupabaseHealth, pullAllFromSupabase } from './sync';
 
 // ============================================================================
 // Internal Helpers: Sequences, Audit, Sync Queue
@@ -1429,180 +1430,36 @@ export async function updateBusinessSettings(
   return next;
 }
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const CLIENT_ONLY_KEYS = new Set([
-  'syncState',
-  'customerName',
-  'billNumber',
-  'challanNumber',
-  'createdByName',
-  'recordedByName',
-  'items',
-]);
-
-function toSnakeCase(str: string): string {
-  return str.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
-}
-
-function toCamelCase(str: string): string {
-  return str.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
-}
-
-function toSupabasePayload(payload: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(payload)) {
-    if (CLIENT_ONLY_KEYS.has(k) || v === undefined) continue;
-    // Drop non-UUID foreign keys from local demo seed rows
-    if ((k === 'id' || k.endsWith('Id') || k === 'createdBy' || k === 'recordedBy' || k === 'issuedBy' || k === 'cancelledBy' || k === 'reversedBy') && typeof v === 'string' && !UUID_REGEX.test(v)) {
-      if (k === 'id') continue;
-      out[toSnakeCase(k)] = null;
-      continue;
-    }
-    out[toSnakeCase(k)] = v;
-  }
-  return out;
-}
-
-function fromSupabaseRow(row: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(row)) {
-    out[toCamelCase(k)] = v === null ? undefined : v;
-  }
-  return out;
-}
-
 export async function checkSupabaseSchemaStatus(): Promise<{
   configured: boolean;
   reachable: boolean;
   schemaReady: boolean;
   message: string;
 }> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return { configured: false, reachable: false, schemaReady: false, message: 'Supabase credentials not set.' };
-  }
-  try {
-    const { error } = await client.from('customers').select('id').limit(1);
-    if (!error) {
-      return { configured: true, reachable: true, schemaReady: true, message: 'Connected — database schema is live & ready.' };
-    }
-    if (error.code === 'PGRST205' || error.message.includes('schema cache')) {
-      return {
-        configured: true,
-        reachable: true,
-        schemaReady: false,
-        message: 'Connected to Supabase, but tables are not created yet. Run supabase/SETUP_ALL_IN_ONE.sql in Supabase SQL Editor.',
-      };
-    }
-    // 401/permission error means table EXISTS behind RLS (sign in required)
-    if (error.code === '42501') {
-      return { configured: true, reachable: true, schemaReady: true, message: 'Schema is ready — sign in with Supabase Auth to sync.' };
-    }
-    return { configured: true, reachable: true, schemaReady: false, message: error.message };
-  } catch (err) {
-    return {
-      configured: true,
-      reachable: false,
-      schemaReady: false,
-      message: err instanceof Error ? err.message : 'Network error reaching Supabase',
-    };
-  }
+  const health = await inspectSupabaseHealth();
+  return {
+    configured: health.configured,
+    reachable: health.reachable,
+    schemaReady: health.coreReady,
+    message: health.message,
+  };
 }
 
 export async function pullFromSupabase(): Promise<{ pulled: number; errors: number }> {
-  const client = getSupabaseClient();
-  if (!client) return { pulled: 0, errors: 0 };
-
-  let pulled = 0;
-  let errors = 0;
-
-  const pullTable = async <T extends { id: string }>(
-    remote: string,
-    localPut: (rows: T[]) => Promise<unknown>,
-    transform?: (row: Record<string, unknown>) => T
-  ) => {
-    try {
-      const { data, error } = await client.from(remote).select('*').limit(1000);
-      if (error) throw error;
-      if (data?.length) {
-        const mapped = data.map((r) => {
-          const camel = fromSupabaseRow(r as Record<string, unknown>);
-          return transform ? transform(camel) : ({ ...camel, syncState: 'synced' } as unknown as T);
-        });
-        await localPut(mapped);
-        pulled += mapped.length;
-      }
-    } catch {
-      errors++;
-    }
-  };
-
-  await pullTable<Customer>('customers', (rows) => db.customers.bulkPut(rows));
-  await pullTable<WorkshopItem>('items', (rows) => db.items.bulkPut(rows));
-  await pullTable<LedgerEntry>('ledger_entries', (rows) => db.ledgerEntries.bulkPut(rows), (r) => ({
-    ...(r as unknown as LedgerEntry),
-    debit: Number(r.debit ?? 0),
-    credit: Number(r.credit ?? 0),
-    createdByName: String(r.createdByName ?? 'Cloud User'),
-  }));
-  await pullTable<AuditLog>('audit_logs', (rows) => db.auditLogs.bulkPut(rows), (r) => ({
-    ...(r as unknown as AuditLog),
-    performedByName: String(r.performedByName ?? 'Cloud User'),
-  }));
-
-  return { pulled, errors };
+  return pullAllFromSupabase();
 }
 
-export async function syncPendingQueue(): Promise<{ pushed: number; pulled: number; errors: number; message: string }> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return { pushed: 0, pulled: 0, errors: 0, message: 'Supabase not configured yet — running in Local Offline Mode.' };
-  }
-
-  const status = await checkSupabaseSchemaStatus();
-  if (!status.schemaReady) {
-    return { pushed: 0, pulled: 0, errors: 0, message: status.message };
-  }
-
-  const { data: sessionData } = await client.auth.getSession();
-  if (!sessionData?.session) {
-    return { pushed: 0, pulled: 0, errors: 0, message: 'Sign in with Supabase Auth (in Settings) to push/pull cloud data.' };
-  }
-
-  const pending = await db.syncQueue.where('status').equals('pending').toArray();
-  let pushed = 0;
-  let errors = 0;
-  for (const item of pending) {
-    try {
-      const cleanPayload = toSupabasePayload(item.payload);
-      if (!UUID_REGEX.test(item.entityId)) {
-        if (item.id !== undefined) await db.syncQueue.update(item.id, { status: 'synced' });
-        continue;
-      }
-      const { error } = await client.from(item.entityType).upsert(cleanPayload);
-      if (error) throw error;
-      if (item.id !== undefined) {
-        await db.syncQueue.update(item.id, { status: 'synced', attempts: item.attempts + 1 });
-      }
-      pushed++;
-    } catch (err) {
-      errors++;
-      if (item.id !== undefined) {
-        await db.syncQueue.update(item.id, {
-          status: 'error',
-          attempts: item.attempts + 1,
-          errorMessage: err instanceof Error ? err.message : 'Sync failed',
-        });
-      }
-    }
-  }
-
-  const pullRes = await pullFromSupabase();
+export async function syncPendingQueue(): Promise<{
+  pushed: number;
+  pulled: number;
+  errors: number;
+  message: string;
+}> {
+  const res = await fullTwoWaySync();
   return {
-    pushed,
-    pulled: pullRes.pulled,
-    errors: errors + pullRes.errors,
-    message: `Cloud Sync complete — pushed ${pushed}, pulled ${pullRes.pulled}${errors + pullRes.errors ? `, ${errors + pullRes.errors} failed` : ''}.`,
+    pushed: res.pushed,
+    pulled: res.pulled,
+    errors: res.errors,
+    message: res.message,
   };
 }

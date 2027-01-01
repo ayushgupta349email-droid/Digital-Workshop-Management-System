@@ -16,11 +16,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { checkSupabaseSchemaStatus, measureStorageUsage, updateBusinessSettings, type StorageUsageReport } from '../db/operations';
+import { inspectSupabaseHealth, type SupabaseHealthReport } from '../db/sync';
 import { clearAllDataAndReset } from '../db/seed';
 import { getSupabaseClient, getSupabaseInfo } from '../lib/supabase';
 import { generateUpiQrDataUrl, hasUpiConfigured } from '../lib/upi';
 import { getGeminiApiKey, setGeminiApiKey } from '../lib/diaryScanner';
 import { useApp } from '../context/AppContext';
+import { formatDateTime } from '../lib/utils';
 import { Badge, Card, PageHeader } from '../components/ui/Primitives';
 import type { BusinessSettings } from '../types';
 
@@ -39,6 +41,8 @@ export function SettingsPage() {
     toast,
     pendingSyncCount,
     triggerSync,
+    isSyncing,
+    lastSyncedAt,
     verifySettingsRecoveryPassword,
     updatePortalPassword,
   } = useApp();
@@ -119,6 +123,7 @@ export function SettingsPage() {
   const supa = getSupabaseInfo();
   const [schemaMsg, setSchemaMsg] = useState<string>('');
   const [schemaReady, setSchemaReady] = useState<boolean>(false);
+  const [healthReport, setHealthReport] = useState<SupabaseHealthReport | null>(null);
   const [checkingSchema, setCheckingSchema] = useState<boolean>(false);
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -165,9 +170,14 @@ export function SettingsPage() {
 
   const runSchemaCheck = async () => {
     setCheckingSchema(true);
-    const res = await checkSupabaseSchemaStatus();
+    const [res, health] = await Promise.all([
+      checkSupabaseSchemaStatus(),
+      inspectSupabaseHealth(),
+    ]);
     setSchemaReady(res.schemaReady);
-    setSchemaMsg(res.message);
+    setSchemaMsg(health.message || res.message);
+    setHealthReport(health);
+    setSignedInEmail(health.userEmail);
     setCheckingSchema(false);
   };
 
@@ -347,25 +357,69 @@ export function SettingsPage() {
           )}
         </div>
 
+        {supa.configured && (
+          <div className="space-y-3">
+            {lastSyncedAt && (
+              <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                Last full 2-way sync: <strong>{formatDateTime(lastSyncedAt)}</strong>
+              </p>
+            )}
+
+            {/* Per-table live health checklist */}
+            {healthReport && healthReport.tables.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 pt-1">
+                {healthReport.tables.map((t) => (
+                  <div
+                    key={t.table}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-1 ${
+                      t.status === 'live'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
+                        : t.status === 'rls_locked'
+                        ? 'bg-sky-50 border-sky-200 text-sky-800 dark:bg-sky-950/40 dark:border-sky-800 dark:text-sky-300'
+                        : 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    <span className="truncate font-semibold">{t.label}</span>
+                    <span className="font-bold uppercase text-[9px] shrink-0">
+                      {t.status === 'live' ? 'LIVE' : t.status === 'rls_locked' ? 'AUTH' : 'SQL'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {supa.configured && schemaReady && (
-          <div className="pt-3 border-t border-sky-200/80">
+          <div className="pt-3 border-t border-sky-200/80 dark:border-sky-800/80">
             {signedInEmail ? (
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="text-slate-700">
-                  Cloud sync active as <strong>{signedInEmail}</strong>.
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-700 dark:text-slate-200">
+                  Auto-sync active as <strong>{signedInEmail}</strong> (stays signed in on this device).
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <LogOut className="w-3.5 h-3.5" /> Sign Out
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={() => void triggerSync()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 font-semibold"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                    {isSyncing ? 'Syncing...' : 'Push + Pull Now'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" /> Sign Out
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="space-y-2.5">
-                <p className="text-xs font-semibold text-slate-700">
-                  Supabase Auth Login (the first account signed up becomes <strong>Owner</strong> automatically):
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  One-time Supabase Cloud Account Login (stays signed in on this device so data syncs automatically across your Office PC &amp; Android phones):
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input

@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { db, DEFAULT_SETTINGS } from '../db/database';
 import { initializeDatabase } from '../db/seed';
 import { refreshBillDerivedStatuses, syncPendingQueue, updateBusinessSettings } from '../db/operations';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
 import { hashPortalPassword, verifyPortalPassword } from '../lib/security';
 import type { BusinessSettings, UserProfile } from '../types';
 
@@ -22,6 +22,9 @@ interface AppContextValue {
   users: UserProfile[];
   isOnline: boolean;
   supabaseConnected: boolean;
+  supabaseUserEmail: string | null;
+  isSyncing: boolean;
+  lastSyncedAt: string | null;
   pendingSyncCount: number;
   dataVersion: number;
   theme: ThemeMode;
@@ -72,6 +75,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [supabaseUserEmail, setSupabaseUserEmail] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => localStorage.getItem('wms_last_synced_at'));
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [dataVersion, setDataVersion] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -138,10 +144,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [loadMeta]);
 
+  const triggerSync = useCallback(async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const res = await syncPendingQueue();
+      if (res.errors === 0 && (res.pushed > 0 || res.pulled > 0 || res.message.includes('Cloud Synced'))) {
+        const ts = new Date().toISOString();
+        setLastSyncedAt(ts);
+        localStorage.setItem('wms_last_synced_at', ts);
+      }
+      toast(res.message, res.errors > 0 ? 'error' : 'info');
+      refreshData();
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [isSyncing, toast, refreshData]);
+
+  // Listen to Supabase Auth state and auto-sync when signed in & online
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    void client.auth.getSession().then(({ data }) => {
+      const email = data?.session?.user?.email ?? null;
+      setSupabaseUserEmail(email);
+      if (email && navigator.onLine) {
+        void syncPendingQueue().then((res) => {
+          if (res.errors === 0 && res.message.includes('Cloud Synced')) {
+            const ts = new Date().toISOString();
+            setLastSyncedAt(ts);
+            localStorage.setItem('wms_last_synced_at', ts);
+            refreshData();
+          }
+        });
+      }
+    });
+    const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+      setSupabaseUserEmail(session?.user?.email ?? null);
+    });
+    return () => {
+      sub?.subscription?.unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
-      toast('Back online', 'info');
+      if (supabaseUserEmail) {
+        toast('Back online — syncing with Supabase...', 'info');
+        void triggerSync();
+      } else {
+        toast('Back online', 'info');
+      }
     };
     const onOffline = () => {
       setIsOnline(false);
@@ -153,7 +208,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [toast]);
+  }, [supabaseUserEmail, toast, triggerSync]);
 
   const unlockPortal = useCallback(
     async (portal: PortalType, password: string, workerId?: string): Promise<{ ok: boolean; error?: string }> => {
@@ -263,12 +318,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [settings, loadMeta, toast]
   );
 
-  const triggerSync = useCallback(async () => {
-    const res = await syncPendingQueue();
-    toast(res.message, res.errors > 0 ? 'error' : 'info');
-    refreshData();
-  }, [toast, refreshData]);
-
   const isAdmin = activePortal === 'admin' || currentUser.role === 'admin';
 
   return (
@@ -280,6 +329,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         users,
         isOnline,
         supabaseConnected: isSupabaseConfigured,
+        supabaseUserEmail,
+        isSyncing,
+        lastSyncedAt,
         pendingSyncCount,
         dataVersion,
         theme,
