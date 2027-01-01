@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Plus, RotateCcw, Trash2, UserPlus, Zap } from 'lucide-react';
+import { Check, CheckCircle2, Edit3, Plus, RotateCcw, Trash2, UserPlus, X, Zap } from 'lucide-react';
 import { createCustomer, createWorkEntries } from '../../db/operations';
 import {
   buildHydraulicItemName,
@@ -24,8 +24,23 @@ interface QueuedLine {
   amount?: number;
 }
 
-const QUICK_QTYS = [1, 2, 3, 4, 5, 6, 10];
-const LENGTH_UNITS = ['mm', 'ft', 'mtr', 'inch'];
+const GROUP_LABELS: Record<keyof TapBuilderChipConfig, string> = {
+  sizes: 'Size',
+  types: 'Hose / Part Type',
+  lengthUnits: 'Length Unit',
+  fittings: 'End Fitting',
+  quickQtys: 'Quick Quantity',
+  units: 'Unit',
+};
+
+const GROUP_PLACEHOLDERS: Record<keyof TapBuilderChipConfig, string> = {
+  sizes: 'e.g. 2-1/2"',
+  types: 'e.g. Steam hose',
+  lengthUnits: 'e.g. cm',
+  fittings: 'e.g. SAE Flange',
+  quickQtys: 'e.g. 12',
+  units: 'e.g. box',
+};
 
 export function TapBuilderPanel({
   customers,
@@ -40,20 +55,21 @@ export function TapBuilderPanel({
 }) {
   const { currentUser, refreshData, toast } = useApp();
   const [chips, setChips] = useState<TapBuilderChipConfig>(() => loadChipConfig());
+  const [editMode, setEditMode] = useState(false);
   const [customerId, setCustomerId] = useState('');
 
   // Chip selections
   const [size, setSize] = useState('');
   const [itemType, setItemType] = useState('');
   const [length, setLength] = useState('');
-  const [lengthUnit, setLengthUnit] = useState('mm');
+  const [lengthUnit, setLengthUnit] = useState(() => chips.lengthUnits[0] || 'mm');
   const [fitting, setFitting] = useState('');
   const [endSize, setEndSize] = useState('');
   const [showEndSize, setShowEndSize] = useState(false);
 
   // Quantity, Unit, Rate & Manual override
   const [qty, setQty] = useState<number>(1);
-  const [unit, setUnit] = useState('pcs');
+  const [unit, setUnit] = useState(() => chips.units[0] || 'pcs');
   const [rateRaw, setRateRaw] = useState('');
   const [manualOverride, setManualOverride] = useState('');
   const [isOverridden, setIsOverridden] = useState(false);
@@ -62,9 +78,12 @@ export function TapBuilderPanel({
   const [queue, setQueue] = useState<QueuedLine[]>([]);
   const [saving, setSaving] = useState(false);
 
-  // Custom chip modal
-  const [addChipTarget, setAddChipTarget] = useState<keyof TapBuilderChipConfig | null>(null);
-  const [newChipText, setNewChipText] = useState('');
+  // Add / Rename chip modal
+  const [chipModal, setChipModal] = useState<{
+    group: keyof TapBuilderChipConfig;
+    editIndex: number | null; // null = add new
+    value: string;
+  } | null>(null);
 
   // Quick-add customer modal
   const [quickCusOpen, setQuickCusOpen] = useState(false);
@@ -82,7 +101,6 @@ export function TapBuilderPanel({
 
   const activeItemName = isOverridden ? manualOverride : builtPreview;
 
-  // Keep manual override box synced when user clicks chips
   useEffect(() => {
     if (!isOverridden) {
       setManualOverride(builtPreview);
@@ -116,6 +134,72 @@ export function TapBuilderPanel({
     setUnit(w.unit);
     setRateRaw(w.rate !== undefined ? String(w.rate) : '');
     toast(`Copied "${w.itemName}" — adjust length/qty & save!`, 'info');
+  };
+
+  const persistChips = (next: TapBuilderChipConfig) => {
+    setChips(next);
+    saveChipConfig(next);
+  };
+
+  const handleSaveChipModal = () => {
+    if (!chipModal) return;
+    const val = chipModal.value.trim();
+    if (!val) return;
+    if (chipModal.group === 'quickQtys' && !(Number(val) > 0)) {
+      toast('Quick quantity must be a positive number', 'error');
+      return;
+    }
+
+    const list = [...chips[chipModal.group]];
+    if (chipModal.editIndex === null) {
+      if (list.includes(val)) {
+        toast(`"${val}" already exists`, 'info');
+        return;
+      }
+      list.push(val);
+      toast(`Added "${val}" to ${GROUP_LABELS[chipModal.group]}`, 'success');
+    } else {
+      const oldVal = list[chipModal.editIndex];
+      list[chipModal.editIndex] = val;
+      // Keep active selection updated if renamed
+      if (chipModal.group === 'sizes' && size === oldVal) setSize(val);
+      if (chipModal.group === 'sizes' && endSize === oldVal) setEndSize(val);
+      if (chipModal.group === 'types' && itemType === oldVal) setItemType(val);
+      if (chipModal.group === 'lengthUnits' && lengthUnit === oldVal) setLengthUnit(val);
+      if (chipModal.group === 'fittings' && fitting === oldVal) setFitting(val);
+      if (chipModal.group === 'units' && unit === oldVal) setUnit(val);
+      if (chipModal.group === 'quickQtys' && qty === Number(oldVal)) setQty(Number(val));
+      toast(`Updated "${oldVal}" → "${val}"`, 'success');
+    }
+    persistChips({ ...chips, [chipModal.group]: list });
+    setChipModal(null);
+  };
+
+  const handleDeleteChip = (group: keyof TapBuilderChipConfig, idx: number) => {
+    const list = chips[group];
+    if (list.length <= 1) {
+      toast(`Keep at least 1 option in ${GROUP_LABELS[group]}`, 'error');
+      return;
+    }
+    const removed = list[idx];
+    const nextList = list.filter((_, i) => i !== idx);
+    persistChips({ ...chips, [group]: nextList });
+    if (group === 'sizes' && size === removed) setSize('');
+    if (group === 'sizes' && endSize === removed) setEndSize('');
+    if (group === 'types' && itemType === removed) setItemType('');
+    if (group === 'lengthUnits' && lengthUnit === removed) setLengthUnit(nextList[0] || 'mm');
+    if (group === 'fittings' && fitting === removed) setFitting('');
+    if (group === 'units' && unit === removed) setUnit(nextList[0] || 'pcs');
+    toast(`Removed "${removed}"`, 'info');
+  };
+
+  const handleResetChips = () => {
+    if (!window.confirm('Reset ALL Tap Builder buttons back to defaults?')) return;
+    const def = resetChipConfig();
+    setChips(def);
+    setLengthUnit(def.lengthUnits[0]);
+    setUnit(def.units[0]);
+    toast('All buttons reset to defaults', 'info');
   };
 
   const buildCurrentEntry = (): QueuedLine | null => {
@@ -185,28 +269,6 @@ export function TapBuilderPanel({
     }
   };
 
-  const handleSaveCustomChip = () => {
-    if (!addChipTarget || !newChipText.trim()) return;
-    const val = newChipText.trim();
-    const updated: TapBuilderChipConfig = {
-      ...chips,
-      [addChipTarget]: chips[addChipTarget].includes(val)
-        ? chips[addChipTarget]
-        : [...chips[addChipTarget], val],
-    };
-    setChips(updated);
-    saveChipConfig(updated);
-    setNewChipText('');
-    setAddChipTarget(null);
-    toast(`Added "${val}" button!`, 'success');
-  };
-
-  const handleResetChips = () => {
-    if (!window.confirm('Reset all Tap Builder buttons back to defaults?')) return;
-    setChips(resetChipConfig());
-    toast('Chips reset to defaults', 'info');
-  };
-
   const handleQuickAddCustomer = async () => {
     if (!newCusName.trim()) return;
     const cus = await createCustomer(
@@ -221,12 +283,56 @@ export function TapBuilderPanel({
     toast(`Customer "${cus.name}" created!`, 'success');
   };
 
-  const chipClass = (active: boolean) =>
-    `px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all active:scale-95 ${
-      active
-        ? 'bg-slate-900 text-amber-400 border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-500 shadow-xs'
-        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400'
-    }`;
+  const renderEditableChip = (
+    group: keyof TapBuilderChipConfig,
+    label: string,
+    idx: number,
+    active: boolean,
+    onSelect: () => void,
+    compact = false
+  ) => {
+    if (editMode) {
+      return (
+        <div
+          key={`${group}-${idx}`}
+          className="inline-flex items-center rounded-xl border border-amber-400/70 bg-amber-50 dark:bg-amber-950/40 overflow-hidden"
+        >
+          <button
+            type="button"
+            onClick={() => setChipModal({ group, editIndex: idx, value: label })}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-slate-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50"
+            title="Rename / Edit"
+          >
+            <span>{label}</span>
+            <Edit3 className="w-3 h-3 opacity-70" />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDeleteChip(group, idx)}
+            className="px-1.5 py-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 border-l border-amber-300/60 dark:border-amber-800/60"
+            title="Remove option"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        key={`${group}-${idx}`}
+        type="button"
+        onClick={onSelect}
+        className={`${compact ? 'min-w-[2.25rem] px-2.5 py-2' : 'px-3 py-2'} rounded-xl text-xs sm:text-sm font-bold border transition-all active:scale-95 ${
+          active
+            ? 'bg-slate-900 text-amber-400 border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-500 shadow-xs'
+            : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+        }`}
+      >
+        {label}
+      </button>
+    );
+  };
 
   return (
     <div className="space-y-5">
@@ -295,7 +401,19 @@ export function TapBuilderPanel({
               Tap Chips to Build Exact Spec (Zero Typos, 100% Offline)
             </h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditMode((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold border transition-colors ${
+                editMode
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {editMode ? <Check className="w-3 h-3" /> : <Edit3 className="w-3 h-3" />}
+              {editMode ? 'Done Editing' : 'Edit Buttons'}
+            </button>
             <button
               type="button"
               onClick={handleResetChips}
@@ -313,32 +431,31 @@ export function TapBuilderPanel({
           </div>
         </div>
 
+        {editMode && (
+          <p className="text-xs font-medium text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2">
+            Edit Mode ON: Tap any option to <strong>rename it</strong>, tap <strong>✕</strong> to delete it, or click <strong>+ Add</strong> on any row. Click <strong>Done Editing</strong> when finished.
+          </p>
+        )}
+
         {/* 1. Size */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">1. Size</span>
             <button
               type="button"
-              onClick={() => setAddChipTarget('sizes')}
+              onClick={() => setChipModal({ group: 'sizes', editIndex: null, value: '' })}
               className="text-[11px] font-semibold text-sky-600 hover:underline"
             >
               + Add size
             </button>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {chips.sizes.map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => {
-                  setIsOverridden(false);
-                  setSize((prev) => (prev === s ? '' : s));
-                }}
-                className={chipClass(size === s)}
-              >
-                {s}
-              </button>
-            ))}
+            {chips.sizes.map((s, i) =>
+              renderEditableChip('sizes', s, i, size === s, () => {
+                setIsOverridden(false);
+                setSize((prev) => (prev === s ? '' : s));
+              })
+            )}
           </div>
         </div>
 
@@ -348,36 +465,38 @@ export function TapBuilderPanel({
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">2. Hose / Part Type</span>
             <button
               type="button"
-              onClick={() => setAddChipTarget('types')}
+              onClick={() => setChipModal({ group: 'types', editIndex: null, value: '' })}
               className="text-[11px] font-semibold text-sky-600 hover:underline"
             >
               + Add type
             </button>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {chips.types.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => {
-                  setIsOverridden(false);
-                  setItemType((prev) => (prev === t ? '' : t));
-                }}
-                className={chipClass(itemType === t)}
-              >
-                {t}
-              </button>
-            ))}
+            {chips.types.map((t, i) =>
+              renderEditableChip('types', t, i, itemType === t, () => {
+                setIsOverridden(false);
+                setItemType((prev) => (prev === t ? '' : t));
+              })
+            )}
           </div>
         </div>
 
-        {/* 3. Length (Optional) */}
+        {/* 3. Length (Optional) + Editable Length Units */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-              3. Length (Optional)
-            </span>
-            <div className="flex gap-2">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                3. Length (Optional)
+              </span>
+              <button
+                type="button"
+                onClick={() => setChipModal({ group: 'lengthUnits', editIndex: null, value: '' })}
+                className="text-[11px] font-semibold text-sky-600 hover:underline"
+              >
+                + Add length unit
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2 items-center">
               <input
                 type="number"
                 inputMode="decimal"
@@ -387,31 +506,27 @@ export function TapBuilderPanel({
                   setLength(e.target.value);
                 }}
                 placeholder="e.g. 1200 or 1500"
-                className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono tabular-nums"
+                className="flex-1 min-w-[140px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono tabular-nums"
               />
-              <div className="flex rounded-xl border border-slate-300 dark:border-slate-700 overflow-hidden shrink-0">
-                {LENGTH_UNITS.map((u) => (
-                  <button
-                    key={u}
-                    type="button"
-                    onClick={() => {
+              <div className="flex flex-wrap gap-1">
+                {chips.lengthUnits.map((u, i) =>
+                  renderEditableChip(
+                    'lengthUnits',
+                    u,
+                    i,
+                    lengthUnit === u,
+                    () => {
                       setIsOverridden(false);
                       setLengthUnit(u);
-                    }}
-                    className={`px-2.5 py-2 text-xs font-bold transition-colors ${
-                      lengthUnit === u
-                        ? 'bg-slate-900 text-amber-400 dark:bg-amber-500 dark:text-slate-950'
-                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {u}
-                  </button>
-                ))}
+                    },
+                    true
+                  )
+                )}
               </div>
             </div>
           </div>
 
-          {/* 5. Rate (Optional) */}
+          {/* Rate (Optional) */}
           <div>
             <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
               Rate per unit (₹, Optional)
@@ -449,71 +564,55 @@ export function TapBuilderPanel({
             </div>
             <button
               type="button"
-              onClick={() => setAddChipTarget('fittings')}
+              onClick={() => setChipModal({ group: 'fittings', editIndex: null, value: '' })}
               className="text-[11px] font-semibold text-sky-600 hover:underline"
             >
               + Add fitting
             </button>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {chips.fittings.map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => {
-                  setIsOverridden(false);
-                  setFitting((prev) => (prev === f ? '' : f));
-                }}
-                className={chipClass(fitting === f)}
-              >
-                {f}
-              </button>
-            ))}
+            {chips.fittings.map((f, i) =>
+              renderEditableChip('fittings', f, i, fitting === f, () => {
+                setIsOverridden(false);
+                setFitting((prev) => (prev === f ? '' : f));
+              })
+            )}
           </div>
 
           {showEndSize && (
             <div className="mt-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
               <p className="text-[10px] font-bold uppercase text-slate-500 mb-1.5">2nd End Size</p>
               <div className="flex flex-wrap gap-1.5">
-                {chips.sizes.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => {
-                      setIsOverridden(false);
-                      setEndSize((prev) => (prev === s ? '' : s));
-                    }}
-                    className={chipClass(endSize === s)}
-                  >
-                    {s}
-                  </button>
-                ))}
+                {chips.sizes.map((s, i) =>
+                  renderEditableChip('sizes', s, i, endSize === s, () => {
+                    setIsOverridden(false);
+                    setEndSize((prev) => (prev === s ? '' : s));
+                  })
+                )}
               </div>
             </div>
           )}
         </div>
 
-        {/* 5. Qty & Unit */}
+        {/* 5. Qty & Unit (BOTH fully editable!) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-              5. Quantity
-            </span>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                5. Quantity
+              </span>
+              <button
+                type="button"
+                onClick={() => setChipModal({ group: 'quickQtys', editIndex: null, value: '' })}
+                className="text-[11px] font-semibold text-sky-600 hover:underline"
+              >
+                + Add qty
+              </button>
+            </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {QUICK_QTYS.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => setQty(n)}
-                  className={`w-9 h-9 rounded-xl text-sm font-bold border transition-all ${
-                    qty === n
-                      ? 'bg-slate-900 text-amber-400 border-slate-900 dark:bg-amber-500 dark:text-slate-950'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
+              {chips.quickQtys.map((n, i) =>
+                renderEditableChip('quickQtys', n, i, qty === Number(n), () => setQty(Number(n)), true)
+              )}
               <input
                 type="number"
                 min="0.01"
@@ -526,20 +625,20 @@ export function TapBuilderPanel({
           </div>
 
           <div>
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-              Unit
-            </span>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Unit</span>
+              <button
+                type="button"
+                onClick={() => setChipModal({ group: 'units', editIndex: null, value: '' })}
+                className="text-[11px] font-semibold text-sky-600 hover:underline"
+              >
+                + Add unit
+              </button>
+            </div>
             <div className="flex flex-wrap gap-1.5">
-              {chips.units.map((u) => (
-                <button
-                  key={u}
-                  type="button"
-                  onClick={() => setUnit(u)}
-                  className={chipClass(unit === u)}
-                >
-                  {u}
-                </button>
-              ))}
+              {chips.units.map((u, i) =>
+                renderEditableChip('units', u, i, unit === u, () => setUnit(u))
+              )}
             </div>
           </div>
         </div>
@@ -639,39 +738,53 @@ export function TapBuilderPanel({
         </div>
       )}
 
-      {/* Custom Chip Modal */}
+      {/* Add / Edit Chip Modal */}
       <Modal
-        open={Boolean(addChipTarget)}
-        onClose={() => setAddChipTarget(null)}
-        title={`Add Custom ${addChipTarget ?? ''} Button`}
+        open={Boolean(chipModal)}
+        onClose={() => setChipModal(null)}
+        title={
+          chipModal
+            ? chipModal.editIndex === null
+              ? `Add ${GROUP_LABELS[chipModal.group]}`
+              : `Edit ${GROUP_LABELS[chipModal.group]}`
+            : ''
+        }
         size="md"
       >
-        <div className="space-y-4">
-          <input
-            value={newChipText}
-            onChange={(e) => setNewChipText(e.target.value)}
-            placeholder={
-              addChipTarget === 'sizes'
-                ? 'e.g. 2-1/2"'
-                : addChipTarget === 'types'
-                ? 'e.g. Steam hose'
-                : 'e.g. SAE Flange'
-            }
-            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-            autoFocus
-          />
-          <div className="flex justify-end gap-2">
-            <button onClick={() => setAddChipTarget(null)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm">
-              Cancel
-            </button>
-            <button
-              onClick={handleSaveCustomChip}
-              className="px-5 py-2 rounded-xl bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-sm font-bold"
-            >
-              Add Button
-            </button>
+        {chipModal && (
+          <div className="space-y-4">
+            <input
+              type={chipModal.group === 'quickQtys' ? 'number' : 'text'}
+              value={chipModal.value}
+              onChange={(e) => setChipModal({ ...chipModal, value: e.target.value })}
+              placeholder={GROUP_PLACEHOLDERS[chipModal.group]}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              autoFocus
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSaveChipModal();
+                }
+              }}
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setChipModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveChipModal}
+                className="px-5 py-2 rounded-xl bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-sm font-bold"
+              >
+                {chipModal.editIndex === null ? 'Add Option' : 'Save Change'}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </Modal>
 
       {/* Quick Create Customer Modal */}

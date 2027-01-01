@@ -1,7 +1,9 @@
 export interface TapBuilderChipConfig {
   sizes: string[];
   types: string[];
+  lengthUnits: string[];
   fittings: string[];
+  quickQtys: string[];
   units: string[];
 }
 
@@ -23,6 +25,7 @@ export const DEFAULT_CHIP_CONFIG: TapBuilderChipConfig = {
     'Pipe repair',
     'Crimping',
   ],
+  lengthUnits: ['mm', 'ft', 'mtr', 'inch'],
   fittings: [
     'BSP F/F',
     'BSP M/F',
@@ -37,6 +40,7 @@ export const DEFAULT_CHIP_CONFIG: TapBuilderChipConfig = {
     'Straight',
     'Ferrule',
   ],
+  quickQtys: ['1', '2', '3', '4', '5', '6', '10'],
   units: ['pcs', 'job', 'set', 'mtr', 'ft', 'kg'],
 };
 
@@ -50,7 +54,15 @@ export function loadChipConfig(): TapBuilderChipConfig {
     return {
       sizes: Array.isArray(parsed.sizes) && parsed.sizes.length ? parsed.sizes : DEFAULT_CHIP_CONFIG.sizes,
       types: Array.isArray(parsed.types) && parsed.types.length ? parsed.types : DEFAULT_CHIP_CONFIG.types,
+      lengthUnits:
+        Array.isArray(parsed.lengthUnits) && parsed.lengthUnits.length
+          ? parsed.lengthUnits
+          : DEFAULT_CHIP_CONFIG.lengthUnits,
       fittings: Array.isArray(parsed.fittings) && parsed.fittings.length ? parsed.fittings : DEFAULT_CHIP_CONFIG.fittings,
+      quickQtys:
+        Array.isArray(parsed.quickQtys) && parsed.quickQtys.length
+          ? parsed.quickQtys
+          : DEFAULT_CHIP_CONFIG.quickQtys,
       units: Array.isArray(parsed.units) && parsed.units.length ? parsed.units : DEFAULT_CHIP_CONFIG.units,
     };
   } catch {
