@@ -151,7 +151,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsSyncing(true);
     try {
       const res = await syncPendingQueue();
-      if (res.errors === 0 && (res.pushed > 0 || res.pulled > 0 || res.message.includes('Cloud Synced'))) {
+      if (res.errors === 0 && !res.message.includes('Sign in') && !res.message.includes('missing')) {
         const ts = new Date().toISOString();
         setLastSyncedAt(ts);
         localStorage.setItem('wms_last_synced_at', ts);

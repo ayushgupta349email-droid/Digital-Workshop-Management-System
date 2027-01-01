@@ -280,11 +280,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
             </span>
 
-            {/* Cloud Sync Status + Last Sync Time right beside it */}
-            <div className="inline-flex items-center gap-1.5">
-              {supabaseConnected && lastSyncedAt && (
-                <span className="hidden md:inline text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                  Last sync: {new Date(lastSyncedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+            {/* Cloud Sync Status + Last Sync Date & Time right beside it */}
+            <div className="inline-flex items-center gap-2">
+              {supabaseConnected && (
+                <span
+                  className="text-[11px] font-medium text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-full px-2.5 py-1"
+                  title={lastSyncedAt ? `Last successful sync: ${new Date(lastSyncedAt).toLocaleString('en-IN')}` : 'No successful cloud sync yet on this device'}
+                >
+                  <span className="hidden sm:inline">Last sync: </span>
+                  {lastSyncedAt
+                    ? new Date(lastSyncedAt).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: true,
+                      })
+                    : 'Not yet'}
                 </span>
               )}
               <button
