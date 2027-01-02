@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Building2, Eye, EyeOff, Lock, Moon, ShieldCheck, Sun, Wrench } from 'lucide-react';
 import { useApp, type PortalType } from '../context/AppContext';
 import { DEFAULT_ADMIN_PASSWORD, DEFAULT_WORKER_PASSWORD } from '../lib/security';
+import { InstallAppButton } from './InstallAppButton';
 
 export function PortalGate() {
   const { settings, users, theme, toggleTheme, unlockPortal, resetAdminWithRecovery } = useApp();
@@ -46,8 +47,9 @@ export function PortalGate() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
-      {/* Top theme toggle */}
-      <div className="flex items-center justify-end p-4">
+      {/* Top install + theme toggle */}
+      <div className="flex items-center justify-end gap-2 p-4">
+        <InstallAppButton variant="portal" />
         <button
           type="button"
           onClick={toggleTheme}

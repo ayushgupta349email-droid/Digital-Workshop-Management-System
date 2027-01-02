@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { cn } from '../lib/utils';
+import { InstallAppButton } from './InstallAppButton';
 
 import type { WorkerPermissions } from '../types';
 
@@ -194,6 +195,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </select>
           </div>
         )}
+
+        <InstallAppButton variant="sidebar" />
 
         <div className="flex gap-2">
           <button
